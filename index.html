@@ -47,7 +47,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v6</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v7</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -70,6 +70,12 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
     <button id="bStop" class="alt" disabled>Stop</button>
   </div>
   <div class="row"><button id="bGate" class="alt">Remettre le seuil au minimum</button></div>
+  <fieldset>
+    <legend>Chanson</legend>
+    <label>Jouer <select id="song" style="max-width:62%"><option value="0">Au clair de la lune</option></select></label>
+    <label>Importer un paquet chanson <input type="file" id="pack" accept=".json,application/json" style="max-width:55%"></label>
+    <p class="hint">Un paquet chanson contient l'instrumental, la voix originale (pour le guide) et les notes. Il reste sur ton téléphone. « Guide mélodie » fait entendre la voix originale doucement.</p>
+  </fieldset>
 
   <div id="log">Commence par autoriser le micro.</div>
 
@@ -116,8 +122,36 @@ const C = [48,55,60,64], G = [43,55,59,62], Am = [45,57,60,64];
 const CHORDS = [C, G, G, C, C, G, G, C, G, Am, G, G, C, G, G, C];
 let notes = [], beat = COUNT_IN;
 for (const [m, b, syl, line] of MEL) { notes.push({m, s: beat * BEAT, d: b * BEAT, b, syl, line}); beat += b; }
-const END = beat * BEAT;
-const sung = notes.filter(n => n.m !== null);
+let END = beat * BEAT;
+let sung = notes.filter(n => n.m !== null);
+const DEMO = {kind: 'demo', title: 'Au clair de la lune', notes, end: END, lo: 55, hi: 69};
+let song = DEMO, songs = [DEMO];
+const LEAD = 2; // secondes avant le début du morceau importé
+function useSong(sg) {
+  song = sg; notes = sg.notes; END = sg.end; sung = notes.filter(n => n.m !== null);
+  $('#song').value = String(songs.indexOf(sg));
+  log(`Chanson : ${sg.title}${sg.kind === 'file' ? ` (${sung.length} notes)` : ''}. ${an ? 'Appuie sur Jouer.' : 'Autorise le micro pour commencer.'}`);
+}
+async function loadPack(text) {
+  const pk = JSON.parse(text);
+  if (pk.format !== 'chante-juste-song') throw new Error("ce n'est pas un paquet chanson");
+  const dec = async uri => { const b = await (await fetch(uri)).arrayBuffer(); return new OfflineAudioContext(2, 44100, 44100).decodeAudioData(b); };
+  const [inst, voice] = await Promise.all([dec(pk.inst), pk.voice ? dec(pk.voice) : null]);
+  const ns = pk.notes.map(n => ({m: n.m, s: n.s + LEAD, d: n.d, b: n.d / BEAT, syl: n.syl || '', line: n.line}));
+  const ms = ns.map(n => n.m);
+  const sg = {kind: 'file', title: pk.title, notes: ns, end: LEAD + inst.duration, inst, voice, lo: Math.min(...ms) - 2, hi: Math.max(...ms) + 2};
+  songs = songs.filter(x => x.title !== sg.title); songs.push(sg);
+  $('#song').innerHTML = songs.map((x, i) => `<option value="${i}"></option>`).join('');
+  [...$('#song').options].forEach((o, i) => { o.textContent = songs[i].title; });
+  useSong(sg);
+}
+function playSong(start, voiceVol) {
+  const src = ctx.createBufferSource(); src.buffer = song.inst; src.connect(outGain()); src.start(start + LEAD); nodes.push(src);
+  if (song.voice && voiceVol > 0) {
+    const v = ctx.createBufferSource(), g = ctx.createGain(); v.buffer = song.voice; g.gain.value = voiceVol;
+    v.connect(g); g.connect(outGain()); v.start(start + LEAD); nodes.push(v);
+  }
+}
 
 let ctx, stream, an, buf, dec, out, nodes = [], mode = null, t0 = 0, gate = 0.002, micPeak = 0, micT = 0;
 let cal = null, game = null, trace = [], fileBuf = null;
@@ -243,7 +277,8 @@ function start(m) {
     return log("Chante un « la » court sur chaque clic, bien en rythme, pendant 16 clics. Arrête-toi entre deux « la ». Les 4 premiers clics servent d'échauffement.");
   }
   if (m === 'listen') {
-    backing(t0, true); $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+    if (song.kind === 'file') playSong(t0, 1); else backing(t0, true);
+    $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
     return log("Écoute l'air et suis les paroles. Tu peux déjà chanter avec, sans score.");
   }
   $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
@@ -255,8 +290,9 @@ function start(m) {
   } else {
     game = {score: 0, combo: 0, best: 0, mult: 1, res: []};
     notes.forEach(n => Object.assign(n, {fr: 0, hit: 0, first: null, done: false, ok: null}));
-    upHud('–'); backing(t0);
-    log('C\'est parti ! 4 temps de décompte, puis chante.');
+    upHud('–');
+    if (song.kind === 'file') { playSong(t0, $('#guide').checked ? 0.35 : 0); log(`C'est parti ! Le chant commence dans ${Math.round(sung[0].s)} s.`); }
+    else { backing(t0); log('C\'est parti ! 4 temps de décompte, puis chante.'); }
   }
 }
 function resetBtns() { trace = []; $('#bStop').disabled = true; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = !an; }
@@ -345,15 +381,19 @@ function frame() {
 function lyrics(st) {
   const cur = notes.find(n => st >= n.s && st < n.s + n.d) || notes[0], line = cur.line;
   const join = (arr, wrap) => arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + wrap(n, n.syl.replace('~', ''))).join('');
-  const words = join(notes.filter(n => n.line === line && n.syl), (n, s) => `<span class="${st >= n.s + n.d ? 'past' : st >= n.s ? 'on' : ''}">${s}</span>`);
-  const next = join(notes.filter(n => n.line === line + 1 && n.syl), (n, s) => s);
-  $('#lyric').innerHTML = (st < 0 ? `<span class="on">${Math.ceil(-st / BEAT)}</span>` : words) + `<small>${next || '&nbsp;'}</small>`;
+  const lab = n => n.syl || (n.m !== null ? '♪' : '');
+  const pick = L => notes.filter(n => n.line === L && lab(n)).map(n => Object.assign(Object.create(n), {syl: lab(n)}));
+  const words = join(pick(line), (n, s) => `<span class="${st >= n.s + n.d ? 'past' : st >= n.s ? 'on' : ''}">${s}</span>`);
+  const next = join(pick(line + 1), (n, s) => s);
+  const first = sung[0].s, intro = song.kind === 'file' && st < first - 1;
+  $('#lyric').innerHTML = (st < 0 && song.kind !== 'file' ? `<span class="on">${Math.ceil(-st / BEAT)}</span>` : intro ? `<span class="past">Intro… ${Math.ceil(first - st)}</span>` : words)
+    + `<small>${intro ? join(pick(sung[0].line), (n, s) => s) : next || '&nbsp;'}</small>`;
 }
 function draw(st) {
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const lo = 55, hi = 69, y = m => H - 16 - (m - lo) / (hi - lo) * (H - 32), px = W / 4, head = W * 0.25;
+  const lo = song.lo, hi = song.hi, y = m => H - 16 - (m - lo) / (hi - lo) * (H - 32), px = W / 4, head = W * 0.25;
   const showNotes = mode === 'game' || mode === 'listen', t = st === null ? 0 : st, x = s => head + (s - t) * px;
   g.strokeStyle = '#2c2442'; g.lineWidth = 1;
   for (let m = lo; m <= hi; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) { g.beginPath(); g.moveTo(0, y(m)); g.lineTo(W, y(m)); g.stroke(); }
@@ -397,6 +437,12 @@ $('#file').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); fileBuf = await ctx.decodeAudioData(await f.arrayBuffer()); $('#calsrc').value = 'file'; log('Fichier chargé : ' + f.name); }
   catch (err) { log('Fichier illisible : ' + err.message); }
+};
+$('#song').onchange = e => { if (mode) stop(); useSong(songs[+e.target.value]); };
+$('#pack').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  log('Chargement du paquet… (quelques secondes)');
+  try { await loadPack(await f.text()); } catch (err) { log('Paquet illisible : ' + err.message); }
 };
 requestAnimationFrame(frame);
 }
