@@ -47,7 +47,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v5</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v6</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -108,9 +108,10 @@ const L1 = ['Au','clair','de','la','lu~','ne,','mon','a~','mi','Pier~','rot,'];
 const L2 = ['Prê~','te~','-moi','ta','plu~','me','pour','é~','crire','un','mot.'];
 const L3 = ['Ma','chan~','del~','le est','mor~','te,','je',"n'ai",'plus','de','feu,'];
 const L4 = ['Ou~','vre~','-moi','ta','por~','te','pour',"l'a~",'mour','de','Dieu.'];
-const A = [[60,1],[60,1],[60,1],[62,1],[64,2],[62,2],[60,1],[64,1],[62,1],[62,1],[60,4]];
-const B = [[62,1],[62,1],[62,1],[62,1],[57,2],[57,2],[62,1],[60,1],[59,1],[57,1],[55,4]];
-const MEL = [[A, L1], [A, L2], [B, L3], [A, L4]].flatMap(([air, L], k) => air.map((a, i) => [...a, L[i], k]));
+// Dernière note de chaque phrase : 3 temps + 1 temps de silence pour respirer
+const A = [[60,1],[60,1],[60,1],[62,1],[64,2],[62,2],[60,1],[64,1],[62,1],[62,1],[60,3],[null,1]];
+const B = [[62,1],[62,1],[62,1],[62,1],[57,2],[57,2],[62,1],[60,1],[59,1],[57,1],[55,3],[null,1]];
+const MEL = [[A, L1], [A, L2], [B, L3], [A, L4]].flatMap(([air, L], k) => air.map((a, i) => [...a, L[i] || '', k]));
 const C = [48,55,60,64], G = [43,55,59,62], Am = [45,57,60,64];
 const CHORDS = [C, G, G, C, C, G, G, C, G, Am, G, G, C, G, G, C];
 let notes = [], beat = COUNT_IN;
