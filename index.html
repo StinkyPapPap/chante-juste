@@ -47,7 +47,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v4</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -132,7 +132,10 @@ function yin(b, sr) {
   for (let t = 1; t <= maxLag + 1; t++) { run += d[t]; d[t] = run ? d[t] * t / run : 1; }
   let tau = -1;
   for (let t = minLag; t <= maxLag; t++) if (d[t] < 0.25) { while (t < maxLag && d[t + 1] < d[t]) t++; tau = t; break; }
-  if (tau < 1) return {rms, f: 0, conf: 0};
+  if (tau < 1) { // pas de note nette : on renvoie quand même la meilleure piste, avec sa faible confiance (pour le diagnostic)
+    let best = minLag; for (let t = minLag; t <= maxLag; t++) if (d[t] < d[best]) best = t;
+    return {rms, f: sr / best, conf: Math.max(0, 1 - d[best])};
+  }
   const a = d[tau - 1], c = d[tau], e = d[tau + 1], den = a + e - 2 * c;
   const lag = den ? tau + (a - e) / (2 * den) : tau;
   return {rms, f: sr / lag, conf: 1 - c};
@@ -304,7 +307,7 @@ function frame() {
     const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 56 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
     $('#lvl').style.width = lvl(r.rms) * 100 + '%'; $('#gatem').style.left = lvl(gate) * 100 + '%';
     if (voiced) { const mm = Math.round(toMidi(r.f)); $('#lnote').textContent = `${NAMES[mm % 12]}${Math.floor(mm / 12) - 1} · ${Math.round(r.f)} Hz`; }
-    else $('#lnote').textContent = '–';
+    else $('#lnote').innerHTML = r.rms > 0.0005 ? `<span style="color:var(--mute);font-weight:400">~${Math.round(r.f)} Hz ${Math.round(r.conf * 100)}%${r.rms <= gate ? ' faible' : ''}</span>` : '–';
     $('#lconf').textContent = Math.round(20 * Math.log10(r.rms + 1e-9)) + ' / seuil ' + Math.round(20 * Math.log10(gate)) + ' dB';
     micPeak = Math.max(micPeak, r.rms);
     if (micT && performance.now() - micT > 3000) {
