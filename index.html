@@ -17,6 +17,8 @@ h1{font-size:20px;margin:4px 0 2px}
 .sub{color:var(--mute);font-size:13px;margin:0 0 10px}
 #stage{position:relative;height:40vh;min-height:230px;background:var(--panel);border-radius:14px;overflow:hidden}
 #cv{position:absolute;inset:0;width:100%;height:100%}
+#stage.edit{touch-action:none;outline:3px solid var(--near);outline-offset:-3px}
+textarea{width:100%;font:15px/1.5 system-ui,sans-serif;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
 .hud{display:flex;justify-content:space-between;margin:8px 2px;font-size:13px;color:var(--mute)}
 .hud b{display:block;color:var(--ink);font-size:20px}
 #lyric{text-align:center;font-size:24px;font-weight:700;min-height:60px;margin:4px 0}
@@ -47,7 +49,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v7</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v8</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -74,7 +76,23 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
     <legend>Chanson</legend>
     <label>Jouer <select id="song" style="max-width:62%"><option value="0">Au clair de la lune</option></select></label>
     <label>Importer un paquet chanson <input type="file" id="pack" accept=".json,application/json" style="max-width:55%"></label>
-    <p class="hint">Un paquet chanson contient l'instrumental, la voix originale (pour le guide) et les notes. Il reste sur ton téléphone. « Guide mélodie » fait entendre la voix originale doucement.</p>
+    <p class="hint">Un paquet chanson contient l'instrumental, la voix originale (pour le guide) et les notes. Il reste sur ton téléphone, mémorisé dans l'app. « Guide mélodie » fait entendre la voix originale doucement.</p>
+  </fieldset>
+  <fieldset id="editor" hidden>
+    <legend>Éditeur de partition (tape en rythme)</legend>
+    <p class="hint">Les paroles, une ligne par phrase, syllabes séparées par des tirets (prob-lem). Corrige les coupures si besoin avant de commencer.</p>
+    <textarea id="lyr" rows="6" spellcheck="false"></textarea>
+    <p class="hint">Pendant l'écoute : <b>appuie</b> sur la zone encadrée au début de chaque syllabe, <b>relâche</b> à sa fin. Avec deux pouces, tu peux enchaîner les syllabes collées. La syllabe à taper est en jaune.</p>
+    <div class="row">
+      <button id="bEd">Commencer</button>
+      <button id="bEdCont" class="alt">Continuer</button>
+    </div>
+    <div class="row">
+      <button id="bEdBack" class="alt">Refaire la ligne</button>
+      <button id="bEdSave">Calculer les notes</button>
+    </div>
+    <label>Décalage des tapes (ms) <input type="range" id="edlat" min="0" max="400" value="100"><output id="edlato">100</output></label>
+    <div class="row"><button id="bExport" class="alt">Exporter le paquet (pour le partager)</button></div>
   </fieldset>
 
   <div id="log">Commence par autoriser le micro.</div>
@@ -128,22 +146,44 @@ const DEMO = {kind: 'demo', title: 'Au clair de la lune', notes, end: END, lo: 5
 let song = DEMO, songs = [DEMO];
 const LEAD = 2; // secondes avant le début du morceau importé
 function useSong(sg) {
+  const changed = sg !== song;
   song = sg; notes = sg.notes; END = sg.end; sung = notes.filter(n => n.m !== null);
   $('#song').value = String(songs.indexOf(sg));
+  $('#editor').hidden = sg.kind !== 'file';
+  if (sg.kind === 'file' && changed) { $('#lyr').value = sg.pack.lyrics || ''; ed = null; }
   log(`Chanson : ${sg.title}${sg.kind === 'file' ? ` (${sung.length} notes)` : ''}. ${an ? 'Appuie sur Jouer.' : 'Autorise le micro pour commencer.'}`);
 }
-async function loadPack(text) {
+async function loadPack(text, save = true) {
   const pk = JSON.parse(text);
   if (pk.format !== 'chante-juste-song') throw new Error("ce n'est pas un paquet chanson");
   const dec = async uri => { const b = await (await fetch(uri)).arrayBuffer(); return new OfflineAudioContext(2, 44100, 44100).decodeAudioData(b); };
   const [inst, voice] = await Promise.all([dec(pk.inst), pk.voice ? dec(pk.voice) : null]);
-  const ns = pk.notes.map(n => ({m: n.m, s: n.s + LEAD, d: n.d, b: n.d / BEAT, syl: n.syl || '', line: n.line}));
-  const ms = ns.map(n => n.m);
-  const sg = {kind: 'file', title: pk.title, notes: ns, end: LEAD + inst.duration, inst, voice, lo: Math.min(...ms) - 2, hi: Math.max(...ms) + 2};
+  const sg = {kind: 'file', title: pk.title, pack: pk, end: LEAD + inst.duration, inst, voice};
+  applyNotes(sg, pk.notes || []);
   songs = songs.filter(x => x.title !== sg.title); songs.push(sg);
   $('#song').innerHTML = songs.map((x, i) => `<option value="${i}"></option>`).join('');
   [...$('#song').options].forEach((o, i) => { o.textContent = songs[i].title; });
   useSong(sg);
+  if (save) savePack(pk);
+}
+function applyNotes(sg, raw) {
+  sg.notes = raw.map(n => ({m: n.m, s: n.s + LEAD, d: n.d, b: n.d / BEAT, syl: n.syl || '', line: n.line}));
+  if (!sg.notes.length) sg.notes = [{m: 55, s: LEAD + 1, d: 0.5, b: 1, syl: '', line: 0}];
+  const ms = sg.notes.map(n => n.m);
+  sg.lo = Math.min(...ms) - 2; sg.hi = Math.max(...ms) + 2;
+}
+// Mémoire du téléphone (IndexedDB) : les paquets importés restent disponibles
+const idb = () => new Promise((res, rej) => { const r = indexedDB.open('chante-juste', 1); r.onupgradeneeded = () => r.result.createObjectStore('packs', {keyPath: 'title'}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function savePack(pk) {
+  try { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction('packs', 'readwrite'); tx.objectStore('packs').put({title: pk.title, text: JSON.stringify(pk)}); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+  catch (e) { log("Impossible de mémoriser le paquet sur ce téléphone : il faudra le réimporter. (" + e.message + ')'); }
+}
+async function restorePacks() {
+  try {
+    const db = await idb();
+    const all = await new Promise((res, rej) => { const r = db.transaction('packs').objectStore('packs').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    for (const x of all) await loadPack(x.text, false);
+  } catch (e) {}
 }
 function playSong(start, voiceVol) {
   const src = ctx.createBufferSource(); src.buffer = song.inst; src.connect(outGain()); src.start(start + LEAD); nodes.push(src);
@@ -295,8 +335,14 @@ function start(m) {
     else { backing(t0); log('C\'est parti ! 4 temps de décompte, puis chante.'); }
   }
 }
-function resetBtns() { trace = []; $('#bStop').disabled = true; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = !an; }
-function stop(msg) { stopAudio(); mode = null; resetBtns(); if (msg) log(msg); }
+function resetBtns() {
+  trace = []; $('#bStop').disabled = true; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = !an;
+  ['#bEd', '#bEdCont', '#bEdBack', '#bEdSave', '#bExport'].forEach(b => $(b).disabled = false);
+}
+function stop(msg) {
+  if (mode === 'edit') { if (open) edClose(songT() - tapLat()); $('#stage').classList.remove('edit'); msg = msg && ed ? `${msg} ${ed.taps.length}/${ed.syl.length} syllabes placées.` : msg; }
+  stopAudio(); mode = null; resetBtns(); if (msg) log(msg);
+}
 
 function finishCal() {
   const r = cal.rms.sort((a, b) => a - b), p95 = r[Math.floor(r.length * 0.95)] || 0;
@@ -376,11 +422,11 @@ function frame() {
       }
     }
   }
-  draw(st);
+  if (mode === 'edit') { edTick(); drawEdit(); } else draw(st);
 }
 function lyrics(st) {
   const cur = notes.find(n => st >= n.s && st < n.s + n.d) || notes[0], line = cur.line;
-  const join = (arr, wrap) => arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + wrap(n, n.syl.replace('~', ''))).join('');
+  const join = (arr, wrap) => arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + wrap(n, esc(n.syl.replace('~', '')))).join('');
   const lab = n => n.syl || (n.m !== null ? '♪' : '');
   const pick = L => notes.filter(n => n.line === L && lab(n)).map(n => Object.assign(Object.create(n), {syl: lab(n)}));
   const words = join(pick(line), (n, s) => `<span class="${st >= n.s + n.d ? 'past' : st >= n.s ? 'on' : ''}">${s}</span>`);
@@ -438,6 +484,140 @@ $('#file').onchange = async e => {
   try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); fileBuf = await ctx.decodeAudioData(await f.arrayBuffer()); $('#calsrc').value = 'file'; log('Fichier chargé : ' + f.name); }
   catch (err) { log('Fichier illisible : ' + err.message); }
 };
+// ---------- Éditeur « tape en rythme » ----------
+const esc = x => String(x).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let ed = null, edFrom = 0, open = null;
+const songT = () => edFrom + (ctx.currentTime - t0);
+const tapLat = () => +$('#edlat').value / 1000;
+function parseLyrics(txt) {
+  const outS = [];
+  txt.split('\n').map(l => l.trim()).filter(Boolean).forEach((l, line) =>
+    l.split(/\s+/).forEach(w => { const p = w.split('-').filter(Boolean); p.forEach((x, k) => outS.push({text: x + (k < p.length - 1 ? '~' : ''), line})); }));
+  return outS;
+}
+function envOf(sg) { // énergie de la voix originale, 50 valeurs par seconde, pour aider à viser
+  if (sg.env || !sg.voice) return sg.env;
+  const ch = sg.voice.getChannelData(0), hop = Math.round(sg.voice.sampleRate / 50), e = new Float32Array(Math.ceil(ch.length / hop));
+  for (let k = 0; k < e.length; k++) { let a = 0; for (let i = k * hop; i < Math.min(ch.length, (k + 1) * hop); i += 4) a += ch[i] * ch[i]; e[k] = Math.sqrt(a / (hop / 4)); }
+  let mx = 0; for (const v of e) mx = Math.max(mx, v); for (let k = 0; k < e.length; k++) e[k] /= mx || 1;
+  return sg.env = e;
+}
+function edStart(fresh) {
+  if (song.kind !== 'file') return;
+  if (mode) stop();
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume();
+  if (fresh || !ed) {
+    ed = {syl: parseLyrics($('#lyr').value), taps: []};
+    if (!ed.syl.length) { ed = null; return log("Écris d'abord les paroles dans la zone de texte."); }
+  }
+  if (ed.taps.length >= ed.syl.length) return log('Toutes les syllabes sont placées. Appuie sur « Calculer les notes », ou « Refaire la ligne ».');
+  const last = ed.taps[ed.taps.length - 1];
+  edFrom = last ? Math.max(0, last.e - 3) : 0;
+  stopAudio(); envOf(song); mode = 'edit'; open = null; t0 = ctx.currentTime + 0.4;
+  for (const b of [song.inst, song.voice]) if (b) { const src = ctx.createBufferSource(); src.buffer = b; src.connect(outGain()); src.start(t0, edFrom); nodes.push(src); }
+  ['#bPlay', '#bCal', '#bListen', '#bEd', '#bEdCont', '#bEdBack', '#bEdSave', '#bExport'].forEach(b => $(b).disabled = true);
+  $('#bStop').disabled = false; $('#stage').classList.add('edit');
+  $('#stage').scrollIntoView({block: 'start', behavior: 'smooth'});
+  log(last ? `Reprise ${Math.round(Math.min(3, last.e))} s avant ta dernière syllabe.` : 'Écoute… appuie sur la zone encadrée à chaque syllabe, relâche à la fin.');
+}
+function edClose(t) {
+  const s0 = open.s, e = t - s0 < 0.08 ? s0 + 0.15 : t;
+  ed.taps.push({s: s0, e}); open = null;
+}
+$('#stage').addEventListener('pointerdown', e => {
+  if (mode !== 'edit') return;
+  e.preventDefault();
+  const t = songT() - tapLat();
+  if (open) edClose(Math.max(open.s + 0.05, t - 0.01));
+  if (ed.taps.length < ed.syl.length) open = {s: t, id: e.pointerId};
+});
+const edUp = e => { if (mode === 'edit' && open && open.id === e.pointerId) edClose(songT() - tapLat()); };
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('#stage').addEventListener(ev, edUp));
+function edTick() {
+  if (song.inst && songT() > song.inst.duration + 0.5) return stop('Fin du morceau.');
+  if (ed.taps.length >= ed.syl.length && !open) return stop('Toutes les syllabes sont placées ! Appuie sur « Calculer les notes ».');
+  const i = ed.taps.length + (open ? 1 : 0), idx = Math.min(i, ed.syl.length - 1), L = ed.syl[idx].line;
+  const withIdx = ed.syl.map((x, k) => ({text: x.text, line: x.line, k}));
+  const show = arr => arr.map((x, j) => (j && !arr[j - 1].text.endsWith('~') ? ' ' : '') + `<span class="${x.k < i ? 'past' : x.k === i ? 'on' : ''}">${esc(x.text.replace('~', ''))}</span>`).join('');
+  const nxt = withIdx.filter(x => x.line === L + 1);
+  $('#lyric').innerHTML = show(withIdx.filter(x => x.line === L)) + `<small>${nxt.length ? nxt.map(x => esc(x.text.replace('~', '')) + (x.text.endsWith('~') ? '' : ' ')).join('') : '&nbsp;'}</small>`;
+}
+function drawEdit() {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const t = songT() - tapLat(), px = W / 4, head = W * 0.25, x = s => head + (s - t) * px, env = song.env;
+  if (env) { // la voix originale, en relief, pour voir où tombent les syllabes
+    g.fillStyle = '#5b4b8a';
+    for (let X = 0; X < W; X += 2) { const k = Math.floor((t + (X - head) / px) * 50); if (k >= 0 && k < env.length) { const h = env[k] * H * 0.45; g.fillRect(X, H - 14 - h, 2, h); } }
+  }
+  g.font = '13px system-ui'; g.textAlign = 'left';
+  const bar = (s0, e0, k, col) => {
+    const x0 = x(s0), x1 = x(e0); if (x1 < 0 || x0 > W) return;
+    g.fillStyle = col; g.beginPath(); g.roundRect(x0, H * 0.3, Math.max(4, x1 - x0), 18, 9); g.fill();
+    const txt = ed.syl[k] ? ed.syl[k].text.replace('~', '') : '';
+    g.fillStyle = '#f3eefc'; g.fillText(txt, x0, H * 0.3 - 6);
+  };
+  ed.taps.forEach((tp, k) => bar(tp.s, tp.e, k, '#3ee08f'));
+  if (open) bar(open.s, t, ed.taps.length, '#ffc94a');
+  g.strokeStyle = '#f3eefc'; g.globalAlpha = .6; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = '#a79cc0'; g.textAlign = 'center'; g.fillText(`${ed.taps.length}/${ed.syl.length} syllabes`, W / 2, 18);
+}
+function edBack() {
+  if (!ed || !ed.taps.length) return log('Rien à refaire.');
+  const i = ed.taps.length, curL = i < ed.syl.length ? ed.syl[i].line : -1, prevL = ed.syl[i - 1].line;
+  const target = curL === prevL ? curL : prevL; // en cours de ligne : on refait cette ligne ; en début de ligne : la précédente
+  ed.taps.length = ed.syl.findIndex(x => x.line === target);
+  log(`Ligne ${target + 1} effacée (${ed.taps.length}/${ed.syl.length} syllabes gardées). Appuie sur Continuer.`);
+}
+async function edSave() {
+  if (!ed || !ed.taps.length) return log("Aucune syllabe placée pour l'instant.");
+  if (!song.voice) return log('Ce paquet ne contient pas la voix originale : impossible de calculer les notes.');
+  $('#bEdSave').disabled = true;
+  const ch = song.voice.getChannelData(0), sr = song.voice.sampleRate, win = new Float32Array(2048);
+  const raw = [];
+  for (let k = 0; k < ed.taps.length; k++) {
+    const tp = ed.taps[k], a = tp.s + 0.03, b = Math.max(a + 0.02, tp.e - 0.02), ms = [];
+    for (let j = 0; j < 8; j++) {
+      const c = Math.floor((a + (b - a) * (j + 0.5) / 8) * sr) - 2048;
+      if (c < 0 || c + 4096 > ch.length) continue;
+      for (let i = 0; i < 2048; i++) win[i] = (ch[c + 2 * i] + ch[c + 2 * i + 1]) / 2;
+      const r = yin(win, sr / 2);
+      if (r.conf > 0.7 && r.rms > 0.003 && r.f > 56 && r.f < 1100) ms.push(toMidi(r.f));
+    }
+    ms.sort((p, q) => p - q);
+    raw.push({s: +tp.s.toFixed(3), d: +(tp.e - tp.s).toFixed(3), m: ms.length ? Math.round(ms[ms.length >> 1]) : null, syl: ed.syl[k].text, line: ed.syl[k].line});
+    if (k % 15 === 0) { log(`Calcul des notes… ${k}/${ed.taps.length}`); await new Promise(r => setTimeout(r)); }
+  }
+  // syllabe sans note nette (souffle, consonne) : on reprend la note voisine
+  raw.forEach((n, k) => { if (n.m === null) { const nb = raw.slice(k + 1).find(x => x.m !== null) || raw.slice(0, k).reverse().find(x => x.m !== null); n.m = nb ? nb.m : 55; } });
+  // chaque phrase dans l'octave principale (le jeu ignore l'octave, c'est seulement pour l'affichage)
+  const med = arr => { const v = arr.slice().sort((p, q) => p - q); return v[v.length >> 1]; };
+  const ctr = med(raw.map(n => n.m));
+  [...new Set(raw.map(n => n.line))].forEach(L => { const ph = raw.filter(n => n.line === L), k = Math.round((ctr - med(ph.map(n => n.m))) / 12); ph.forEach(n => n.m += 12 * k); });
+  song.pack.notes = raw; song.pack.lyrics = $('#lyr').value; song.pack.version = 2;
+  applyNotes(song, raw); useSong(song);
+  await savePack(song.pack);
+  $('#bEdSave').disabled = false;
+  log(`Partition enregistrée : ${raw.length} syllabes${ed.taps.length < ed.syl.length ? ` (sur ${ed.syl.length} : tu peux continuer plus tard)` : ''}. Appuie sur Jouer pour l'essayer.`);
+}
+$('#bEd').onclick = () => { if (!ed || !ed.taps.length || confirmReset()) edStart(true); };
+let resetAsk = 0;
+function confirmReset() { if (Date.now() - resetAsk < 4000) return true; resetAsk = Date.now(); log('Recommencer efface les syllabes déjà placées. Appuie encore sur « Commencer » pour confirmer, ou sur « Continuer ».'); return false; }
+$('#bEdCont').onclick = () => edStart(false);
+$('#bEdBack').onclick = edBack;
+$('#bEdSave').onclick = edSave;
+$('#edlat').oninput = e => { $('#edlato').value = e.target.value; };
+$('#bExport').onclick = () => {
+  if (song.kind !== 'file') return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(song.pack)], {type: 'application/json'}));
+  a.download = song.title.replace(/[^\w\- ]+/g, '').trim() + '.chanson.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  log('Paquet exporté dans tes téléchargements : tu peux l\'envoyer à ton pote.');
+};
+restorePacks();
 $('#song').onchange = e => { if (mode) stop(); useSong(songs[+e.target.value]); };
 $('#pack').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
