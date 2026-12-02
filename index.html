@@ -47,7 +47,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v4</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v5</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -216,21 +216,21 @@ Ensuite : ${$('#mode').value === 'ear' ? '2. Calibrer la latence (indispensable 
 }
 
 // ---------- Modes ----------
-// Calibrage façon Guitar Hero : on tape l'écran sur chaque clic, on mesure le retard du son
-const TAP_N = 16, TAP_BEAT = 0.6;
-let taps = [];
+// Calibrage à la voix : on chante « la » sur chaque clic. On mesure ainsi le retard TOTAL
+// (son dans les écouteurs + micro + analyse + temps de pose de la voix), exactement comme en partie.
+const TAP_N = 16, TAP_BEAT = 0.8;
+let taps = [], wasVoiced = false, lastOn = 0;
 function finishTap() {
   const offs = taps.map(t => { const i = Math.round((t - t0) / TAP_BEAT); return i >= 4 && i < TAP_N ? t - (t0 + i * TAP_BEAT) : null; })
-    .filter(o => o !== null && o > -0.15 && o < 0.5).sort((a, b) => a - b);
-  if (offs.length < 6) return stop(`Seulement ${offs.length} tapes exploitables. Recommence en tapant l'écran sur chaque clic.`);
-  const med = offs[offs.length >> 1], lat = Math.max(0, Math.min(600, Math.round(med * 1000 + 80)));
+    .filter(o => o !== null && o > -0.2 && o < 0.6).sort((a, b) => a - b);
+  if (offs.length < 6) return stop(`Seulement ${offs.length} « la » détectés. Recommence : un « la » court et net sur chaque clic, en t'arrêtant entre deux.`);
+  const med = offs[offs.length >> 1], lat = Math.max(0, Math.min(600, Math.round(med * 1000)));
   $('#lat').value = lat; $('#lato').value = lat;
   try { localStorage.setItem('lat-' + $('#mode').value, lat); } catch (e) {}
-  stop(`Calibrage terminé : le son arrive avec ${Math.round(med * 1000)} ms de retard.
-Décalage réglé à ${lat} ms (retard du son + temps d'écoute du micro).
+  stop(`Calibrage terminé (${offs.length} « la » mesurés).
+Ta voix est captée ${Math.round(med * 1000)} ms après le clic : décalage réglé à ${lat} ms.
 Si ton chant paraît toujours jugé en retard ou en avance, ajuste « Décalage micro » à la main.`);
 }
-$('#stage').addEventListener('pointerdown', () => { if (mode === 'tap') taps.push(ctx.currentTime); });
 
 function start(m) {
   ctx.resume();
@@ -239,7 +239,7 @@ function start(m) {
     t0 = ctx.currentTime + 0.8; taps = [];
     for (let i = 0; i < TAP_N; i++) tick(t0 + i * TAP_BEAT, 0.8);
     $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
-    return log("Tape la zone violette à chaque clic, bien en rythme, pendant 16 clics. Les 4 premiers servent d'échauffement.");
+    return log("Chante un « la » court sur chaque clic, bien en rythme, pendant 16 clics. Arrête-toi entre deux « la ». Les 4 premiers clics servent d'échauffement.");
   }
   if (m === 'listen') {
     backing(t0, true); $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
@@ -278,7 +278,7 @@ function judgeNote(n) {
   const ratio = n.fr ? n.hit / n.fr : 0;
   if (ratio >= 0.5) {
     const dt = n.first - n.s;
-    const [bonus, word] = dt < 0.08 ? [1.2, 'Parfait'] : dt < 0.15 ? [1, 'Bien'] : dt < 0.25 ? [0.8, 'OK'] : [0.6, 'En retard'];
+    const [bonus, word] = dt < 0.1 ? [1.2, 'Parfait'] : dt < 0.18 ? [1, 'Bien'] : dt < 0.28 ? [0.8, 'OK'] : [0.6, 'En retard'];
     game.combo++; game.best = Math.max(game.best, game.combo);
     game.mult = Math.min(4, 1 + Math.floor(game.combo / 4));
     game.score += Math.round(100 * n.b * ratio * bonus * game.mult);
@@ -320,6 +320,8 @@ function frame() {
     {
       if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
       trace.push({t: st, m: voice}); while (trace.length && trace[0].t < st - 3) trace.shift();
+      if (mode === 'tap' && voiced && !wasVoiced && ctx.currentTime - lastOn > 0.35) { taps.push(ctx.currentTime); lastOn = ctx.currentTime; }
+      wasVoiced = voiced;
       if (mode === 'listen') { lyrics(st); if (st > END + 0.2) stop("Fin de l'écoute. À toi : appuie sur 3. Jouer."); }
     }
     if (mode === 'tap' && ctx.currentTime > t0 + TAP_N * TAP_BEAT + 0.4) finishTap();
@@ -366,8 +368,8 @@ function draw(st) {
     const i = Math.round((ctx.currentTime - t0) / TAP_BEAT), ph = ((ctx.currentTime - t0) / TAP_BEAT) % 1;
     g.fillStyle = '#7b5cff'; g.globalAlpha = ph >= 0 && ph < 0.15 ? 0.5 : 0.15; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
     g.fillStyle = '#f3eefc'; g.font = '600 20px system-ui'; g.textAlign = 'center';
-    g.fillText(i < 4 ? 'Échauffement…' : 'Tape ici à chaque clic', W / 2, H / 2 - 6);
-    g.font = '14px system-ui'; g.fillText(`${taps.length} tapes · clic ${Math.max(0, Math.min(TAP_N, i + 1))}/${TAP_N}`, W / 2, H / 2 + 20);
+    g.fillText(i < 4 ? 'Écoute le rythme…' : 'Chante « la » sur chaque clic', W / 2, H / 2 - 6);
+    g.font = '14px system-ui'; g.fillText(`${taps.length} « la » · clic ${Math.max(0, Math.min(TAP_N, i + 1))}/${TAP_N}`, W / 2, H / 2 + 20);
   }
   if (!mode) { g.fillStyle = '#a79cc0'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(an ? 'Chante « aaa » : ta voix = points blancs' : 'Autorise le micro pour commencer', W / 2, 22); }
 }
