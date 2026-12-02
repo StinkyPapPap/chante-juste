@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chante Juste</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14101f">
+<link rel="icon" href="icon-192.png">
+<style>
+/* Prototype étape 1 : la détection de la voix tient-elle sans casque ? */
+:root{--bg:#14101f;--panel:#1f1930;--line:#2c2442;--ink:#f3eefc;--mute:#a79cc0;--note:#5b4b8a;--hit:#3ee08f;--near:#ffc94a;--miss:#ff5d73;--acc:#7b5cff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px 14px 48px}
+h1{font-size:20px;margin:4px 0 2px}
+.sub{color:var(--mute);font-size:13px;margin:0 0 10px}
+#stage{position:relative;height:40vh;min-height:230px;background:var(--panel);border-radius:14px;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+.hud{display:flex;justify-content:space-between;margin:8px 2px;font-size:13px;color:var(--mute)}
+.hud b{display:block;color:var(--ink);font-size:20px}
+#lyric{text-align:center;font-size:24px;font-weight:700;min-height:60px;margin:4px 0}
+#lyric .on{color:var(--near)}#lyric .past{color:var(--mute)}
+#lyric small{display:block;font-size:15px;color:var(--mute);font-weight:400}
+.live{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--mute);margin:6px 2px}
+#lconf{white-space:nowrap;font-size:13px}
+#lnote{width:104px;white-space:nowrap;color:var(--ink);font-weight:700}
+.meter{flex:1;height:10px;background:var(--line);border-radius:5px;position:relative;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--hit);width:0}
+.meter u{position:absolute;top:0;bottom:0;width:3px;background:var(--miss);left:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+button{flex:1 1 140px;min-height:48px;border:0;border-radius:12px;background:var(--acc);color:#fff;font:600 16px system-ui,sans-serif;padding:0 12px;cursor:pointer}
+button.alt{background:var(--line);color:var(--ink)}
+button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--near);outline-offset:2px}
+fieldset{border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:8px 12px}
+legend{color:var(--mute);font-size:13px;padding:0 4px}
+label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0;font-size:15px}
+input[type=range]{flex:1;max-width:50%}
+input[type=checkbox]{width:22px;height:22px}
+select{font-size:16px;padding:6px;border-radius:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+output{width:56px;text-align:right;color:var(--mute);font-size:14px}
+#log{font-size:15px;white-space:pre-wrap;background:var(--panel);border-radius:12px;padding:10px 12px;min-height:44px}
+.hint{font-size:13px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype</small></h1>
+  <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
+
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div class="hud">
+    <span>Score<b id="score">0</b></span>
+    <span>Combo<b id="combo">0</b></span>
+    <span>Multi<b id="mult">×1</b></span>
+    <span>Jugement<b id="judge">–</b></span>
+  </div>
+  <div id="lyric">&nbsp;<small>&nbsp;</small></div>
+  <div class="live"><span id="lnote">–</span><div class="meter"><i id="lvl"></i><u id="gatem"></u></div><span id="lconf">–</span></div>
+
+  <div class="row">
+    <button id="bMic">1. Autoriser le micro</button>
+    <button id="bCal" disabled>2. Calibrer la latence</button>
+  </div>
+  <div class="row">
+    <button id="bListen" class="alt" disabled>Écouter l'air</button>
+    <button id="bPlay" disabled>3. Jouer</button>
+    <button id="bStop" class="alt" disabled>Stop</button>
+  </div>
+  <div class="row"><button id="bGate" class="alt">Remettre le seuil au minimum</button></div>
+
+  <div id="log">Commence par autoriser le micro.</div>
+
+  <fieldset>
+    <legend>Réglages</legend>
+    <label>Je joue avec
+      <select id="mode"><option value="ear">des écouteurs</option><option value="hp">le haut-parleur</option></select>
+    </label>
+    <label>Micro <select id="mic" style="max-width:60%"><option value="">par défaut</option></select></label>
+    <label>Annulation d'écho du téléphone <input type="checkbox" id="aec"></label>
+    <label>Volume musique <input type="range" id="vol" min="0" max="100" value="60"><output id="volo">60</output></label>
+    <label>Difficulté
+      <select id="diff"><option value="1.5">Facile ±1,5</option><option value="1" selected>Normal ±1</option><option value="0.5">Expert ±0,5</option></select>
+    </label>
+    <label>Décalage micro (ms) <input type="range" id="lat" min="0" max="600" value="120"><output id="lato">120</output></label>
+    <label>Guide mélodie (pour apprendre l'air) <input type="checkbox" id="guide"></label>
+    <label>Test de silence avec
+      <select id="calsrc"><option value="synth">la musique du jeu</option><option value="file">mon fichier audio</option></select>
+    </label>
+    <label>Fichier audio <input type="file" id="file" accept="audio/*" style="max-width:55%"></label>
+    <p class="hint">Écouteurs Bluetooth : si le son devient « qualité téléphone » quand tu autorises le micro, le téléphone utilise le micro des écouteurs. Choisis le micro du téléphone dans la liste « Micro », puis réautorise le micro.</p>
+    <p class="hint">Change l'annulation d'écho, puis réautorise le micro pour comparer. Le guide mélodie joue l'air : utile pour apprendre, mais il fausse la mesure (le haut-parleur « chante »).</p>
+  </fieldset>
+</main>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const NAMES = ['Do','Do#','Ré','Ré#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
+const BPM = 90, BEAT = 60 / BPM, COUNT_IN = 4;
+const mf = m => 440 * 2 ** ((m - 69) / 12);
+
+// Au clair de la lune (domaine public) : [note MIDI, durée en temps, syllabe, ligne]
+// « ~ » en fin de syllabe = le mot continue (affiché sans espace)
+const L1 = ['Au','clair','de','la','lu~','ne,','mon','a~','mi','Pier~','rot,'];
+const L2 = ['Prê~','te~','-moi','ta','plu~','me','pour','é~','crire','un','mot.'];
+const L3 = ['Ma','chan~','del~','le est','mor~','te,','je',"n'ai",'plus','de','feu,'];
+const L4 = ['Ou~','vre~','-moi','ta','por~','te','pour',"l'a~",'mour','de','Dieu.'];
+const A = [[60,1],[60,1],[60,1],[62,1],[64,2],[62,2],[60,1],[64,1],[62,1],[62,1],[60,4]];
+const B = [[62,1],[62,1],[62,1],[62,1],[57,2],[57,2],[62,1],[60,1],[59,1],[57,1],[55,4]];
+const MEL = [[A, L1], [A, L2], [B, L3], [A, L4]].flatMap(([air, L], k) => air.map((a, i) => [...a, L[i], k]));
+const C = [48,55,60,64], G = [43,55,59,62], Am = [45,57,60,64];
+const CHORDS = [C, G, G, C, C, G, G, C, G, Am, G, G, C, G, G, C];
+let notes = [], beat = COUNT_IN;
+for (const [m, b, syl, line] of MEL) { notes.push({m, s: beat * BEAT, d: b * BEAT, b, syl, line}); beat += b; }
+const END = beat * BEAT;
+const sung = notes.filter(n => n.m !== null);
+
+let ctx, stream, an, buf, dec, out, nodes = [], mode = null, t0 = 0, gate = 0.002, micPeak = 0, micT = 0;
+let cal = null, game = null, trace = [], fileBuf = null;
+
+// ---------- Détection de hauteur (YIN) ----------
+function yin(b, sr) {
+  const N = b.length, W = N >> 1;
+  let rms = 0; for (let i = 0; i < N; i++) rms += b[i] * b[i]; rms = Math.sqrt(rms / N);
+  const minLag = Math.floor(sr / 1100), maxLag = Math.min(W - 2, Math.floor(sr / 70));
+  const d = new Float32Array(maxLag + 2);
+  for (let t = 1; t <= maxLag + 1; t++) { let s = 0; for (let i = 0; i < W; i++) { const x = b[i] - b[i + t]; s += x * x; } d[t] = s; }
+  let run = 0; d[0] = 1;
+  for (let t = 1; t <= maxLag + 1; t++) { run += d[t]; d[t] = run ? d[t] * t / run : 1; }
+  let tau = -1;
+  for (let t = minLag; t <= maxLag; t++) if (d[t] < 0.25) { while (t < maxLag && d[t + 1] < d[t]) t++; tau = t; break; }
+  if (tau < 1) return {rms, f: 0, conf: 0};
+  const a = d[tau - 1], c = d[tau], e = d[tau + 1], den = a + e - 2 * c;
+  const lag = den ? tau + (a - e) / (2 * den) : tau;
+  return {rms, f: sr / lag, conf: 1 - c};
+}
+const toMidi = f => 69 + 12 * Math.log2(f / 440);
+const fold = (m, target) => ((m - target) % 12 + 18) % 12 - 6; // écart en demi-tons, octave ignorée
+const lvl = r => Math.max(0, Math.min(1, (20 * Math.log10(r + 1e-9) + 60) / 60));
+
+// ---------- Audio ----------
+function outGain() { if (!out) { out = ctx.createGain(); out.connect(ctx.destination); } out.gain.value = $('#vol').value / 100; return out; }
+function tone(f, t, d, type, v) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.02);
+  g.gain.setValueAtTime(v, t + Math.max(0.03, d - 0.08)); g.gain.linearRampToValueAtTime(0, t + d);
+  o.connect(g); g.connect(outGain()); o.start(t); o.stop(t + d + 0.02); nodes.push(o);
+}
+// Clic sans note (bruit filtré) : le détecteur ne peut pas le prendre pour une voix
+let noiseBuf = null;
+function tick(t, v) {
+  if (!noiseBuf || noiseBuf.sampleRate !== ctx.sampleRate) {
+    noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.08), ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 5000;
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  s.connect(f); f.connect(g); g.connect(outGain()); s.start(t); s.stop(t + 0.07); nodes.push(s);
+}
+function backing(start, forceGuide) {
+  for (let i = 0; i < COUNT_IN + CHORDS.length * 4; i++) tick(start + i * BEAT, i < COUNT_IN ? 0.6 : (i % 4 ? 0.12 : 0.25));
+  CHORDS.forEach((ch, k) => {
+    const t = start + (COUNT_IN + k * 4) * BEAT, bar = 4 * BEAT, bass = mf(ch[0] - 12); // basse une octave sous les voix
+    tone(bass, t, bar / 2, 'sine', 0.15); tone(bass, t + bar / 2, bar / 2, 'sine', 0.15);
+    ch.slice(1).forEach(m => tone(mf(m), t, bar, 'triangle', 0.06));
+  });
+  if (forceGuide || $('#guide').checked) sung.forEach(n => tone(mf(n.m), start + n.s, n.d, 'sine', 0.14));
+}
+function playFile(start) {
+  const s = ctx.createBufferSource(); s.buffer = fileBuf; s.connect(outGain()); s.start(start); nodes.push(s);
+}
+function stopAudio() { nodes.forEach(n => { try { n.stop(); } catch (e) {} }); nodes = []; }
+
+async function openMic() {
+  try {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    const want = $('#mic').value;
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: $('#aec').checked, noiseSuppression: false, autoGainControl: false, ...(want ? {deviceId: {exact: want}} : {})}});
+    // Liste des micros (les noms ne sont visibles qu'après l'autorisation)
+    try {
+      const used = stream.getAudioTracks()[0].getSettings().deviceId;
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+      const sel = $('#mic'); sel.innerHTML = '';
+      devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'Micro ' + (i + 1); sel.appendChild(o); });
+      sel.value = want || used || (devs[0] && devs[0].deviceId) || '';
+    } catch (e) {}
+    // Contexte audio recréé APRÈS le micro : évite un micro muet sur certains iPhone
+    if (ctx) { stopAudio(); try { await ctx.close(); } catch (e) {} }
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); out = null;
+    await ctx.resume();
+    micPeak = 0; micT = performance.now();
+    const src = ctx.createMediaStreamSource(stream);
+    // Filtre passe-haut : coupe la basse qui fuit du haut-parleur, garde la voix
+    // Passe-haut doux à 60 Hz : laisse passer les voix très graves (jusqu'à ~70 Hz)
+    const hp = ctx.createBiquadFilter(), hp2 = ctx.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 60;
+    // Fenêtre de 4096 échantillons (~85 ms) pour les voix graves, analysée à mi-fréquence pour garder le calcul léger
+    an = ctx.createAnalyser(); an.fftSize = 4096; src.connect(hp); hp.connect(hp2); hp2.connect(an);
+    buf = new Float32Array(an.fftSize); dec = new Float32Array(an.fftSize / 2);
+    let saved = null; try { saved = localStorage.getItem('lat-' + $('#mode').value); } catch (e) {}
+    const est = saved !== null ? +saved : Math.round(((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000 + 60);
+    $('#lat').value = Math.min(600, est); $('#lato').value = $('#lat').value;
+    $('#bCal').disabled = $('#bPlay').disabled = $('#bListen').disabled = false;
+    log(`Micro OK (${$('#mic').selectedOptions[0]?.textContent || 'par défaut'}, annulation d'écho : ${$('#aec').checked ? 'oui' : 'non'}).
+Chante « aaa » : la barre verte doit bouger, des points blancs défilent et la note s'affiche à gauche.
+Ensuite : ${$('#mode').value === 'ear' ? '2. Calibrer la latence (indispensable en Bluetooth).' : '2. Test de silence.'}`);
+  } catch (e) { log("Impossible d'ouvrir le micro : " + e.message + "\nLa page doit être ouverte en https, dans le navigateur."); }
+}
+
+// ---------- Modes ----------
+// Calibrage façon Guitar Hero : on tape l'écran sur chaque clic, on mesure le retard du son
+const TAP_N = 16, TAP_BEAT = 0.6;
+let taps = [];
+function finishTap() {
+  const offs = taps.map(t => { const i = Math.round((t - t0) / TAP_BEAT); return i >= 4 && i < TAP_N ? t - (t0 + i * TAP_BEAT) : null; })
+    .filter(o => o !== null && o > -0.15 && o < 0.5).sort((a, b) => a - b);
+  if (offs.length < 6) return stop(`Seulement ${offs.length} tapes exploitables. Recommence en tapant l'écran sur chaque clic.`);
+  const med = offs[offs.length >> 1], lat = Math.max(0, Math.min(600, Math.round(med * 1000 + 80)));
+  $('#lat').value = lat; $('#lato').value = lat;
+  try { localStorage.setItem('lat-' + $('#mode').value, lat); } catch (e) {}
+  stop(`Calibrage terminé : le son arrive avec ${Math.round(med * 1000)} ms de retard.
+Décalage réglé à ${lat} ms (retard du son + temps d'écoute du micro).
+Si ton chant paraît toujours jugé en retard ou en avance, ajuste « Décalage micro » à la main.`);
+}
+$('#stage').addEventListener('pointerdown', () => { if (mode === 'tap') taps.push(ctx.currentTime); });
+
+function start(m) {
+  ctx.resume();
+  stopAudio(); trace = []; mode = m; t0 = ctx.currentTime + 0.3;
+  if (m === 'tap') {
+    t0 = ctx.currentTime + 0.8; taps = [];
+    for (let i = 0; i < TAP_N; i++) tick(t0 + i * TAP_BEAT, 0.8);
+    $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+    return log("Tape la zone violette à chaque clic, bien en rythme, pendant 16 clics. Les 4 premiers servent d'échauffement.");
+  }
+  if (m === 'listen') {
+    backing(t0, true); $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+    return log("Écoute l'air et suis les paroles. Tu peux déjà chanter avec, sans score.");
+  }
+  $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+  if (m === 'cal') {
+    cal = {rms: [], conf: 0, match: 0, n: 0, dur: 8};
+    if ($('#calsrc').value === 'file') { if (!fileBuf) { mode = null; resetBtns(); return log('Choisis d\'abord un fichier audio.'); } playFile(t0); }
+    else backing(t0);
+    log('Test de silence : ne chante pas pendant 8 secondes…');
+  } else {
+    game = {score: 0, combo: 0, best: 0, mult: 1, res: []};
+    notes.forEach(n => Object.assign(n, {fr: 0, hit: 0, first: null, done: false, ok: null}));
+    upHud('–'); backing(t0);
+    log('C\'est parti ! 4 temps de décompte, puis chante.');
+  }
+}
+function resetBtns() { trace = []; $('#bStop').disabled = true; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = !an; }
+function stop(msg) { stopAudio(); mode = null; resetBtns(); if (msg) log(msg); }
+
+function finishCal() {
+  const r = cal.rms.sort((a, b) => a - b), p95 = r[Math.floor(r.length * 0.95)] || 0;
+  gate = Math.max(0.002, p95 * 2);
+  const pre = cal.n ? Math.round(100 * cal.conf / cal.n) : 0, mt = cal.n ? Math.round(100 * cal.match / cal.n) : 0;
+  stop(`Test de silence terminé.
+• Fuite de la musique dans le micro : ${Math.round(20 * Math.log10(p95 + 1e-9))} dB
+• Le détecteur « entendait une note » sur ${pre} % des instants
+• Dont « la bonne note du jeu » : ${mt} %  (c'est le risque de points gratuits)
+• Seuil voix réglé à ${Math.round(20 * Math.log10(gate))} dB : en dessous, rien n'est compté.
+Tu peux jouer.`);
+}
+
+function judgeNote(n) {
+  n.done = true;
+  const ratio = n.fr ? n.hit / n.fr : 0;
+  if (ratio >= 0.5) {
+    const dt = n.first - n.s;
+    const [bonus, word] = dt < 0.08 ? [1.2, 'Parfait'] : dt < 0.15 ? [1, 'Bien'] : dt < 0.25 ? [0.8, 'OK'] : [0.6, 'En retard'];
+    game.combo++; game.best = Math.max(game.best, game.combo);
+    game.mult = Math.min(4, 1 + Math.floor(game.combo / 4));
+    game.score += Math.round(100 * n.b * ratio * bonus * game.mult);
+    n.ok = true; upHud(word);
+  } else { game.combo = 0; game.mult = 1; n.ok = false; upHud('Raté'); }
+  game.res.push(ratio);
+}
+function maxScore() { let s = 0, c = 0; for (const n of sung) { c++; s += Math.round(100 * n.b * 1.2 * Math.min(4, 1 + Math.floor(c / 4))); } return s; }
+function finishGame() {
+  const pct = game.score / maxScore(), stars = [0.3, 0.45, 0.6, 0.75, 0.9].filter(x => pct >= x).length;
+  const avg = game.res.reduce((a, b) => a + b, 0) / game.res.length, ok = sung.filter(n => n.ok).length;
+  stop(`Fin ! ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
+Score ${game.score} (${Math.round(pct * 100)} % du max)
+Notes réussies ${ok}/${sung.length} · Justesse moyenne ${Math.round(avg * 100)} % · Meilleur combo ${game.best}`);
+}
+function upHud(j) { $('#score').textContent = game.score; $('#combo').textContent = game.combo; $('#mult').textContent = '×' + game.mult; $('#judge').textContent = j; }
+
+// ---------- Boucle ----------
+const cv = $('#cv'), g = cv.getContext('2d');
+function frame() {
+  requestAnimationFrame(frame);
+  let st = null, voice = null;
+  if (an) {
+    an.getFloatTimeDomainData(buf);
+    for (let i = 0; i < dec.length; i++) dec[i] = (buf[2 * i] + buf[2 * i + 1]) / 2;
+    const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 70 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
+    $('#lvl').style.width = lvl(r.rms) * 100 + '%'; $('#gatem').style.left = lvl(gate) * 100 + '%';
+    if (voiced) { const mm = Math.round(toMidi(r.f)); $('#lnote').textContent = `${NAMES[mm % 12]}${Math.floor(mm / 12) - 1} · ${Math.round(r.f)} Hz`; }
+    else $('#lnote').textContent = '–';
+    $('#lconf').textContent = Math.round(20 * Math.log10(r.rms + 1e-9)) + ' / seuil ' + Math.round(20 * Math.log10(gate)) + ' dB';
+    micPeak = Math.max(micPeak, r.rms);
+    if (micT && performance.now() - micT > 3000) {
+      micT = 0;
+      if (micPeak < 1e-5) log("Le micro ne renvoie aucun son. Réessaie « 1. Autoriser le micro », ou ferme l'onglet et rouvre la page.");
+    }
+    const live = mode === 'game' || mode === 'listen';
+    st = live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
+    const cur = live || mode === 'cal' ? notes.find(n => n.m !== null && st >= n.s && st < n.s + n.d) : null;
+    {
+      if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
+      trace.push({t: st, m: voice}); while (trace.length && trace[0].t < st - 3) trace.shift();
+      if (mode === 'listen') { lyrics(st); if (st > END + 0.2) stop("Fin de l'écoute. À toi : appuie sur 3. Jouer."); }
+    }
+    if (mode === 'tap' && ctx.currentTime > t0 + TAP_N * TAP_BEAT + 0.4) finishTap();
+    if (mode) {
+      if (mode === 'cal' && st >= 0) {
+        cal.rms.push(r.rms); cal.n++;
+        if (pitched) { cal.conf++; if (cur && Math.abs(fold(toMidi(r.f), cur.m)) <= 1) cal.match++; }
+        if (st > cal.dur) finishCal();
+      }
+      if (mode === 'game') {
+        if (cur) { cur.fr++; if (voice !== null && Math.abs(voice - cur.m) <= +$('#diff').value) { cur.hit++; if (cur.first === null) cur.first = st; } }
+        notes.forEach(n => { if (n.m !== null && !n.done && st >= n.s + n.d) judgeNote(n); });
+        lyrics(st);
+        if (st > END + 0.2) finishGame();
+      }
+    }
+  }
+  draw(st);
+}
+function lyrics(st) {
+  const cur = notes.find(n => st >= n.s && st < n.s + n.d) || notes[0], line = cur.line;
+  const join = (arr, wrap) => arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + wrap(n, n.syl.replace('~', ''))).join('');
+  const words = join(notes.filter(n => n.line === line && n.syl), (n, s) => `<span class="${st >= n.s + n.d ? 'past' : st >= n.s ? 'on' : ''}">${s}</span>`);
+  const next = join(notes.filter(n => n.line === line + 1 && n.syl), (n, s) => s);
+  $('#lyric').innerHTML = (st < 0 ? `<span class="on">${Math.ceil(-st / BEAT)}</span>` : words) + `<small>${next || '&nbsp;'}</small>`;
+}
+function draw(st) {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const lo = 55, hi = 69, y = m => H - 16 - (m - lo) / (hi - lo) * (H - 32), px = W / 4, head = W * 0.25;
+  const showNotes = mode === 'game' || mode === 'listen', t = st === null ? 0 : st, x = s => head + (s - t) * px;
+  g.strokeStyle = '#2c2442'; g.lineWidth = 1;
+  for (let m = lo; m <= hi; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) { g.beginPath(); g.moveTo(0, y(m)); g.lineTo(W, y(m)); g.stroke(); }
+  if (showNotes) for (const n of sung) {
+    const x0 = x(n.s), x1 = x(n.s + n.d); if (x1 < 0 || x0 > W) continue;
+    g.fillStyle = n.ok === true ? '#3ee08f' : n.ok === false ? '#ff5d73' : (t >= n.s && t < n.s + n.d ? '#ffc94a' : '#5b4b8a');
+    g.beginPath(); g.roundRect(x0 + 1, y(n.m) - 7, x1 - x0 - 2, 14, 7); g.fill();
+  }
+  g.strokeStyle = '#f3eefc'; g.globalAlpha = .5; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = '#ffffff';
+  for (const p of trace) if (p.m !== null) { g.beginPath(); g.arc(x(p.t), y(Math.max(lo - 1, Math.min(hi + 1, p.m))), 3, 0, 7); g.fill(); }
+  if (mode === 'tap') {
+    const i = Math.round((ctx.currentTime - t0) / TAP_BEAT), ph = ((ctx.currentTime - t0) / TAP_BEAT) % 1;
+    g.fillStyle = '#7b5cff'; g.globalAlpha = ph >= 0 && ph < 0.15 ? 0.5 : 0.15; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
+    g.fillStyle = '#f3eefc'; g.font = '600 20px system-ui'; g.textAlign = 'center';
+    g.fillText(i < 4 ? 'Échauffement…' : 'Tape ici à chaque clic', W / 2, H / 2 - 6);
+    g.font = '14px system-ui'; g.fillText(`${taps.length} tapes · clic ${Math.max(0, Math.min(TAP_N, i + 1))}/${TAP_N}`, W / 2, H / 2 + 20);
+  }
+  if (!mode) { g.fillStyle = '#a79cc0'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(an ? 'Chante « aaa » : ta voix = points blancs' : 'Autorise le micro pour commencer', W / 2, 22); }
+}
+
+// ---------- Interface ----------
+function log(s) { $('#log').textContent = s; }
+$('#bMic').onclick = openMic;
+$('#aec').onchange = () => { if (an) log("Réglage changé : réautorise le micro pour l'appliquer, puis refais le test de silence."); };
+$('#bCal').onclick = () => start($('#mode').value === 'ear' ? 'tap' : 'cal');
+$('#mode').onchange = e => {
+  const ear = e.target.value === 'ear';
+  $('#aec').checked = !ear; $('#bCal').textContent = ear ? '2. Calibrer la latence' : '2. Test de silence';
+  $('#vol').value = $('#volo').value = ear ? 60 : 40; if (out) out.gain.value = $('#vol').value / 100;
+  log(ear ? "Mode écouteurs : branche ou connecte tes écouteurs, puis réautorise le micro." : "Mode haut-parleur : réautorise le micro, puis fais le test de silence.");
+};
+$('#mic').onchange = () => { if (an) log('Micro changé : réautorise le micro pour l\'appliquer.'); };
+$('#bPlay').onclick = () => start('game');
+$('#bListen').onclick = () => start('listen');
+$('#bGate').onclick = () => { gate = 0.002; log('Seuil remis au minimum (−54 dB).'); };
+$('#bStop').onclick = () => stop('Arrêté.');
+$('#vol').oninput = e => { $('#volo').value = e.target.value; if (out) out.gain.value = e.target.value / 100; };
+$('#lat').oninput = e => { $('#lato').value = e.target.value; };
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); fileBuf = await ctx.decodeAudioData(await f.arrayBuffer()); $('#calsrc').value = 'file'; log('Fichier chargé : ' + f.name); }
+  catch (err) { log('Fichier illisible : ' + err.message); }
+};
+requestAnimationFrame(frame);
+}
+</script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body>
+</html>
