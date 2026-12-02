@@ -196,7 +196,7 @@ async function openMic() {
     micPeak = 0; micT = performance.now();
     const src = ctx.createMediaStreamSource(stream);
     // Filtre passe-haut : coupe la basse qui fuit du haut-parleur, garde la voix
-    // Passe-haut doux à 40 Hz : laisse passer les voix très graves (jusqu'à ~50 Hz)
+    // Passe-haut doux à 40 Hz : laisse passer les voix très graves (jusqu'à ~56 Hz ; en dessous, on évite le ronflement du courant à 50 Hz)
     const hp = ctx.createBiquadFilter(), hp2 = ctx.createGain();
     hp.type = 'highpass'; hp.frequency.value = 40;
     // Fenêtre de 4096 échantillons (~85 ms) pour les voix graves, analysée à mi-fréquence pour garder le calcul léger
@@ -301,7 +301,7 @@ function frame() {
   if (an) {
     an.getFloatTimeDomainData(buf);
     for (let i = 0; i < dec.length; i++) dec[i] = (buf[2 * i] + buf[2 * i + 1]) / 2;
-    const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 50 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
+    const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 56 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
     $('#lvl').style.width = lvl(r.rms) * 100 + '%'; $('#gatem').style.left = lvl(gate) * 100 + '%';
     if (voiced) { const mm = Math.round(toMidi(r.f)); $('#lnote').textContent = `${NAMES[mm % 12]}${Math.floor(mm / 12) - 1} · ${Math.round(r.f)} Hz`; }
     else $('#lnote').textContent = '–';
