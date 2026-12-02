@@ -125,7 +125,7 @@ let cal = null, game = null, trace = [], fileBuf = null;
 function yin(b, sr) {
   const N = b.length, W = N >> 1;
   let rms = 0; for (let i = 0; i < N; i++) rms += b[i] * b[i]; rms = Math.sqrt(rms / N);
-  const minLag = Math.floor(sr / 1100), maxLag = Math.min(W - 2, Math.floor(sr / 70));
+  const minLag = Math.floor(sr / 1100), maxLag = Math.min(W - 2, Math.floor(sr / 50));
   const d = new Float32Array(maxLag + 2);
   for (let t = 1; t <= maxLag + 1; t++) { let s = 0; for (let i = 0; i < W; i++) { const x = b[i] - b[i + t]; s += x * x; } d[t] = s; }
   let run = 0; d[0] = 1;
@@ -196,9 +196,9 @@ async function openMic() {
     micPeak = 0; micT = performance.now();
     const src = ctx.createMediaStreamSource(stream);
     // Filtre passe-haut : coupe la basse qui fuit du haut-parleur, garde la voix
-    // Passe-haut doux à 60 Hz : laisse passer les voix très graves (jusqu'à ~70 Hz)
+    // Passe-haut doux à 40 Hz : laisse passer les voix très graves (jusqu'à ~50 Hz)
     const hp = ctx.createBiquadFilter(), hp2 = ctx.createGain();
-    hp.type = 'highpass'; hp.frequency.value = 60;
+    hp.type = 'highpass'; hp.frequency.value = 40;
     // Fenêtre de 4096 échantillons (~85 ms) pour les voix graves, analysée à mi-fréquence pour garder le calcul léger
     an = ctx.createAnalyser(); an.fftSize = 4096; src.connect(hp); hp.connect(hp2); hp2.connect(an);
     buf = new Float32Array(an.fftSize); dec = new Float32Array(an.fftSize / 2);
@@ -301,7 +301,7 @@ function frame() {
   if (an) {
     an.getFloatTimeDomainData(buf);
     for (let i = 0; i < dec.length; i++) dec[i] = (buf[2 * i] + buf[2 * i + 1]) / 2;
-    const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 70 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
+    const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 50 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
     $('#lvl').style.width = lvl(r.rms) * 100 + '%'; $('#gatem').style.left = lvl(gate) * 100 + '%';
     if (voiced) { const mm = Math.round(toMidi(r.f)); $('#lnote').textContent = `${NAMES[mm % 12]}${Math.floor(mm / 12) - 1} · ${Math.round(r.f)} Hz`; }
     else $('#lnote').textContent = '–';
