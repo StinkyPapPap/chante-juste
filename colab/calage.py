@@ -1,0 +1,164 @@
+# Chante Juste : calage automatique des syllabes par reconnaissance vocale (alignement forcé).
+# Entrée : un paquet chanson (.json) qui contient la voix isolée et les paroles découpées en syllabes.
+# Sortie : le même paquet, avec une partition syllabe par syllabe.
+import base64, io, json, re, tempfile, numpy as np
+
+SYL_MIN = 0.08          # durée minimale d'une syllabe (s)
+
+# ---------- 1. Lecture du paquet
+def read_pack(raw_bytes):
+    pk = json.loads(raw_bytes.decode('utf-8'))
+    assert pk.get('format') == 'chante-juste-song', "ce fichier n'est pas un paquet chanson"
+    assert pk.get('voice'), 'le paquet ne contient pas la voix isolée'
+    assert pk.get('lyrics', '').strip(), 'le paquet ne contient pas les paroles'
+    return pk
+
+def voice_audio(pk, sr):
+    import librosa
+    b64 = pk['voice'].split(',', 1)[1]
+    with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:
+        f.write(base64.b64decode(b64)); path = f.name
+    y, _ = librosa.load(path, sr=sr, mono=True)
+    return y
+
+# ---------- 2. Paroles -> suite de lettres pour le modèle
+def parse_lyrics(text, vocab):
+    """Renvoie les syllabes (texte affiché, ligne) et, pour le modèle, la suite de lettres
+    avec pour chaque syllabe l'indice de sa première et de sa dernière lettre."""
+    syls, toks = [], []
+    lines = [l for l in text.split('\n') if l.strip()]
+    for li, line in enumerate(lines):
+        for w in line.split():
+            parts = [p for p in w.split('-') if p]
+            if toks and '|' in vocab: toks.append('|')            # séparateur de mots du modèle
+            for k, p in enumerate(parts):
+                letters = [c for c in p.upper() if c in vocab and c != '|']
+                first = len(toks); toks += letters
+                syls.append({'text': p + ('~' if k < len(parts) - 1 else ''), 'line': li,
+                             'a': first if letters else None, 'b': len(toks) - 1 if letters else None})
+    return syls, toks
+
+# ---------- 3. Alignement CTC (Viterbi) : chaque lettre reçoit ses trames
+def ctc_align(logp, tok_ids, blank):
+    """logp : (T, V) log-probabilités du modèle ; tok_ids : lettres du texte.
+    Renvoie, pour chaque lettre, sa première et sa dernière trame."""
+    T, L = logp.shape[0], len(tok_ids)
+    S = 2 * L + 1
+    lab = np.full(S, blank); lab[1::2] = tok_ids
+    skip = np.zeros(S, bool)
+    skip[3::2] = np.array(tok_ids[1:]) != np.array(tok_ids[:-1])  # on peut sauter le blanc entre deux lettres différentes
+    NEG = -1e30
+    dp = np.full(S, NEG); dp[0] = logp[0, blank]; dp[1] = logp[0, lab[1]]
+    bp = np.zeros((T, S), np.int8)
+    for t in range(1, T):
+        c0 = dp
+        c1 = np.concatenate([[NEG], dp[:-1]])
+        c2 = np.where(skip, np.concatenate([[NEG, NEG], dp[:-2]]), NEG)
+        stack = np.stack([c0, c1, c2])
+        arg = stack.argmax(0)
+        dp = stack[arg, np.arange(S)] + logp[t, lab]
+        bp[t] = arg
+    s = S - 1 if dp[S - 1] >= dp[S - 2] else S - 2
+    if dp[s] < NEG / 2: raise RuntimeError("l'alignement a échoué (paroles trop longues pour l'audio ?)")
+    path = np.empty(T, int)
+    for t in range(T - 1, -1, -1):
+        path[t] = s; s -= int(bp[t, s])
+    span = [[None, None] for _ in range(L)]
+    for t, st in enumerate(path):
+        if st % 2:
+            i = st // 2
+            if span[i][0] is None: span[i][0] = t
+            span[i][1] = t
+    return span
+
+# ---------- 4. Émissions du modèle, par morceaux de 20 s
+def emissions(y16, model_name='facebook/wav2vec2-large-960h-lv60-self', log=print):
+    import torch
+    from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
+    dev = 'cuda' if torch.cuda.is_available() else 'cpu'
+    log(f'Chargement du modèle de reconnaissance vocale ({dev})…')
+    proc = Wav2Vec2Processor.from_pretrained(model_name)
+    model = Wav2Vec2ForCTC.from_pretrained(model_name).to(dev).eval()
+    vocab = proc.tokenizer.get_vocab()
+    blank = proc.tokenizer.pad_token_id
+    sr, win, ov = 16000, 20 * 16000, 2 * 16000                 # morceaux de 20 s, 2 s de recouvrement
+    outs, pos = [], 0
+    while pos < len(y16):
+        seg = y16[max(0, pos - ov):pos + win + ov]
+        x = proc(seg, sampling_rate=sr, return_tensors='pt').input_values.to(dev)
+        with torch.inference_mode():
+            lp = torch.log_softmax(model(x).logits[0], -1).cpu().numpy()
+        fps = lp.shape[0] / (len(seg) / sr)
+        a = int(round((pos - max(0, pos - ov)) / sr * fps))
+        b = a + int(round(min(win, len(y16) - pos) / sr * fps))
+        outs.append(lp[a:b]); pos += win
+        log(f'  écoute : {min(pos, len(y16)) / sr:.0f} / {len(y16) / sr:.0f} s')
+    lp = np.concatenate(outs)
+    return lp, len(y16) / sr / lp.shape[0], vocab, blank
+
+# ---------- 5. Syllabes -> notes
+def build_notes(syls, span, sec, pitch_fn, act=None):
+    times = []
+    for s in syls:
+        if s['a'] is None or span[s['a']][0] is None: times.append(None); continue
+        st = span[s['a']][0] * sec
+        en = (span[s['b']][1] + 1) * sec
+        times.append([st, en])
+    # syllabe sans lettre reconnue : placée entre ses voisines
+    for i, t in enumerate(times):
+        if t is None:
+            prv = next((times[j][1] for j in range(i - 1, -1, -1) if times[j]), 0.0)
+            nxt = next((times[j][0] for j in range(i + 1, len(times)) if times[j]), prv + 0.4)
+            times[i] = [prv, max(prv + SYL_MIN, min(nxt, prv + 0.3))]
+    out = []
+    for i, (s, t) in enumerate(zip(syls, times)):
+        st, en = t
+        nxt = times[i + 1][0] if i + 1 < len(times) else en + 1
+        # une syllabe dure tant que la voix continue (voyelle tenue), sans dépasser la suivante
+        if s['text'].endswith('~'): en = max(en, nxt - 0.02)
+        elif act is not None:
+            f = int(en * 100)
+            while f < len(act) and act[f] and f / 100 < min(nxt - 0.02, st + 4): f += 1
+            en = max(en, f / 100)
+        en = min(max(en, st + SYL_MIN), max(nxt - 0.01, st + SYL_MIN))
+        out.append({'s': round(st, 3), 'd': round(en - st, 3), 'm': pitch_fn(st, en), 'syl': s['text'], 'line': s['line']})
+    for k, o in enumerate(out):                                  # syllabe sans note nette : note voisine
+        if o['m'] is None:
+            o['m'] = next((x['m'] for x in out[k + 1:] if x['m'] is not None), None) or \
+                     next((x['m'] for x in out[:k][::-1] if x['m'] is not None), 55)
+    med = lambda v: float(np.median(v))
+    ctr = med([o['m'] for o in out])                             # chaque phrase dans l'octave principale
+    for L in set(o['line'] for o in out):
+        ph = [o for o in out if o['line'] == L]
+        k = round((ctr - med([o['m'] for o in ph])) / 12)
+        for o in ph: o['m'] += 12 * k
+    return out
+
+def pitch_track(y22):
+    import librosa
+    f0, vf, _ = librosa.pyin(y22, fmin=65, fmax=1050, sr=22050, frame_length=2048, hop_length=220)
+    midi = np.where(vf, 69 + 12 * np.log2(np.nan_to_num(f0, nan=440) / 440), np.nan)
+    import librosa as lb
+    db = 20 * np.log10(lb.feature.rms(y=y22, frame_length=1024, hop_length=220)[0] + 1e-6)
+    act = db > np.percentile(db[db > -60], 20) if np.any(db > -60) else db > -40
+    def fn(st, en):
+        seg = midi[int(st * 100) + 2:max(int(st * 100) + 3, int(en * 100))]
+        seg = seg[~np.isnan(seg)]
+        return int(round(float(np.median(seg)))) if len(seg) else None
+    fn.act = act
+    return fn
+
+def run(raw_bytes, log=print, emit=emissions):
+    import librosa
+    pk = read_pack(raw_bytes)
+    log(f"Paquet : {pk['title']}")
+    y16 = voice_audio(pk, 16000)
+    lp, sec, vocab, blank = emit(y16, log=log)
+    syls, toks = parse_lyrics(pk['lyrics'], vocab)
+    log(f'{len(syls)} syllabes, {len(toks)} lettres à placer sur {lp.shape[0]} trames')
+    span = ctc_align(lp, [vocab[c] for c in toks], blank)
+    log('Calcul des notes…')
+    pf = pitch_track(librosa.resample(y16, orig_sr=16000, target_sr=22050))
+    notes = build_notes(syls, span, sec, pf, pf.act)
+    pk['notes'] = notes; pk['version'] = 4; pk['aligned_by'] = 'wav2vec2-ctc'
+    return pk
