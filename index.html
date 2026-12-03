@@ -49,7 +49,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v8</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v9</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -76,6 +76,8 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
     <legend>Chanson</legend>
     <label>Jouer <select id="song" style="max-width:62%"><option value="0">Au clair de la lune</option></select></label>
     <label>Importer un paquet chanson <input type="file" id="pack" accept=".json,application/json" style="max-width:55%"></label>
+    <label>Importer UltraStar (.txt + MP3) <input type="file" id="ustar" multiple accept=".txt,text/plain,audio/*" style="max-width:55%"></label>
+    <p class="hint">UltraStar : sélectionne <b>en même temps</b> le fichier .txt de la partition et le fichier audio de la chanson (appui long pour en choisir plusieurs).</p>
     <p class="hint">Un paquet chanson contient l'instrumental, la voix originale (pour le guide) et les notes. Il reste sur ton téléphone, mémorisé dans l'app. « Guide mélodie » fait entendre la voix originale doucement.</p>
   </fieldset>
   <fieldset id="editor" hidden>
@@ -167,9 +169,9 @@ async function loadPack(text, save = true) {
   if (save) savePack(pk);
 }
 function applyNotes(sg, raw) {
-  sg.notes = raw.map(n => ({m: n.m, s: n.s + LEAD, d: n.d, b: n.d / BEAT, syl: n.syl || '', line: n.line}));
-  if (!sg.notes.length) sg.notes = [{m: 55, s: LEAD + 1, d: 0.5, b: 1, syl: '', line: 0}];
-  const ms = sg.notes.map(n => n.m);
+  sg.notes = raw.map(n => ({m: n.m, s: n.s + LEAD, d: n.d, b: n.d / BEAT, syl: n.syl || '', line: n.line, gold: !!n.gold, rap: !!n.rap, cont: !!n.cont}));
+  if (!sg.notes.some(n => n.m !== null)) sg.notes.push({m: 55, s: LEAD + 1, d: 0.5, b: 1, syl: '', line: 0});
+  const ms = sg.notes.filter(n => n.m !== null).map(n => n.m);
   sg.lo = Math.min(...ms) - 2; sg.hi = Math.max(...ms) + 2;
 }
 // Mémoire du téléphone (IndexedDB) : les paquets importés restent disponibles
@@ -187,6 +189,7 @@ async function restorePacks() {
 }
 function playSong(start, voiceVol) {
   const src = ctx.createBufferSource(); src.buffer = song.inst; src.connect(outGain()); src.start(start + LEAD); nodes.push(src);
+  if (!song.voice && voiceVol > 0) sung.forEach(n => { if (!n.rap) tone(mf(n.m), start + n.s, n.d, 'sine', 0.12 * Math.min(1, voiceVol * 2)); });
   if (song.voice && voiceVol > 0) {
     const v = ctx.createBufferSource(), g = ctx.createGain(); v.buffer = song.voice; g.gain.value = voiceVol;
     v.connect(g); g.connect(outGain()); v.start(start + LEAD); nodes.push(v);
@@ -361,15 +364,16 @@ function judgeNote(n) {
   const ratio = n.fr ? n.hit / n.fr : 0;
   if (ratio >= 0.5) {
     const dt = n.first - n.s;
-    const [bonus, word] = dt < 0.1 ? [1.2, 'Parfait'] : dt < 0.18 ? [1, 'Bien'] : dt < 0.28 ? [0.8, 'OK'] : [0.6, 'En retard'];
+    let [bonus, word] = dt < 0.1 ? [1.2, 'Parfait'] : dt < 0.18 ? [1, 'Bien'] : dt < 0.28 ? [0.8, 'OK'] : [0.6, 'En retard'];
     game.combo++; game.best = Math.max(game.best, game.combo);
     game.mult = Math.min(4, 1 + Math.floor(game.combo / 4));
-    game.score += Math.round(100 * n.b * ratio * bonus * game.mult);
+    game.score += Math.round(100 * n.b * ratio * bonus * game.mult * (n.gold ? 2 : 1));
+    if (n.gold) word = '★ ' + word;
     n.ok = true; upHud(word);
   } else { game.combo = 0; game.mult = 1; n.ok = false; upHud('Raté'); }
   game.res.push(ratio);
 }
-function maxScore() { let s = 0, c = 0; for (const n of sung) { c++; s += Math.round(100 * n.b * 1.2 * Math.min(4, 1 + Math.floor(c / 4))); } return s; }
+function maxScore() { let s = 0, c = 0; for (const n of sung) { c++; s += Math.round(100 * n.b * 1.2 * Math.min(4, 1 + Math.floor(c / 4)) * (n.gold ? 2 : 1)); } return s; }
 function finishGame() {
   const pct = game.score / maxScore(), stars = [0.3, 0.45, 0.6, 0.75, 0.9].filter(x => pct >= x).length;
   const avg = game.res.reduce((a, b) => a + b, 0) / game.res.length, ok = sung.filter(n => n.ok).length;
@@ -415,7 +419,7 @@ function frame() {
         if (st > cal.dur) finishCal();
       }
       if (mode === 'game') {
-        if (cur) { cur.fr++; if (voice !== null && Math.abs(voice - cur.m) <= +$('#diff').value) { cur.hit++; if (cur.first === null) cur.first = st; } }
+        if (cur) { cur.fr++; if (voice !== null && (cur.rap || Math.abs(voice - cur.m) <= +$('#diff').value)) { cur.hit++; if (cur.first === null) cur.first = st; } }
         notes.forEach(n => { if (n.m !== null && !n.done && st >= n.s + n.d) judgeNote(n); });
         lyrics(st);
         if (st > END + 0.2) finishGame();
@@ -427,7 +431,7 @@ function frame() {
 function lyrics(st) {
   const cur = notes.find(n => st >= n.s && st < n.s + n.d) || notes[0], line = cur.line;
   const join = (arr, wrap) => arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + wrap(n, esc(n.syl.replace('~', '')))).join('');
-  const lab = n => n.syl || (n.m !== null ? '♪' : '');
+  const lab = n => n.cont ? '' : n.syl || (n.m !== null ? '♪' : '');
   const pick = L => notes.filter(n => n.line === L && lab(n)).map(n => Object.assign(Object.create(n), {syl: lab(n)}));
   const words = join(pick(line), (n, s) => `<span class="${st >= n.s + n.d ? 'past' : st >= n.s ? 'on' : ''}">${s}</span>`);
   const next = join(pick(line + 1), (n, s) => s);
@@ -445,7 +449,7 @@ function draw(st) {
   for (let m = lo; m <= hi; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) { g.beginPath(); g.moveTo(0, y(m)); g.lineTo(W, y(m)); g.stroke(); }
   if (showNotes) for (const n of sung) {
     const x0 = x(n.s), x1 = x(n.s + n.d); if (x1 < 0 || x0 > W) continue;
-    g.fillStyle = n.ok === true ? '#3ee08f' : n.ok === false ? '#ff5d73' : (t >= n.s && t < n.s + n.d ? '#ffc94a' : '#5b4b8a');
+    g.fillStyle = n.ok === true ? '#3ee08f' : n.ok === false ? '#ff5d73' : (t >= n.s && t < n.s + n.d ? '#ffc94a' : n.gold ? '#d9a514' : n.rap ? '#3a8fd9' : '#5b4b8a');
     g.beginPath(); g.roundRect(x0 + 1, y(n.m) - 7, x1 - x0 - 2, 14, 7); g.fill();
   }
   g.strokeStyle = '#f3eefc'; g.globalAlpha = .5; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
@@ -618,6 +622,56 @@ $('#bExport').onclick = () => {
   log('Paquet exporté dans tes téléchargements : tu peux l\'envoyer à ton pote.');
 };
 restorePacks();
+// ---------- Partitions UltraStar ----------
+function parseUltraStar(txt) {
+  const head = {}, raw = [];
+  let rel = false, off = 0, line = 0, player = null, bpm = 0, gap = 0, broke = true;
+  for (const L0 of txt.split(/\r?\n/)) {
+    const L = L0.replace(/^\uFEFF/, '');
+    if (L.startsWith('#')) { const i = L.indexOf(':'); if (i > 0) head[L.slice(1, i).trim().toUpperCase()] = L.slice(i + 1).trim(); continue; }
+    if (!bpm) { bpm = parseFloat((head.BPM || '0').replace(',', '.')); gap = parseFloat((head.GAP || '0').replace(',', '.')) / 1000; rel = /^yes$/i.test(head.RELATIVE || ''); }
+    if (/^P\s*\d/i.test(L)) { if (player !== null) break; player = L; continue; } // duo : on garde la voix 1
+    if (/^E\b/.test(L)) break;
+    const m = L.match(/^([:*FRG])\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s?(.*)$/);
+    if (m) {
+      const [, ty, st, du, pi, text] = m, beat = 60 / (bpm * 4);
+      const s = gap + (off + +st) * beat, d = Math.max(0.05, +du * beat);
+      raw.push({ty, s, d, m: +pi + 60, text, line, newWord: broke || /^\s/.test(text)});
+      broke = /\s$/.test(text); continue;
+    }
+    const b = L.match(/^-\s*(-?\d+)(?:\s+(-?\d+))?/);
+    if (b) { line++; broke = true; if (rel) off += +(b[2] ?? b[1]); }
+  }
+  if (!bpm || !raw.length) throw new Error("ce .txt n'est pas une partition UltraStar lisible");
+  const notes = raw.map((n, i) => {
+    const nx = raw.slice(i + 1).find(x => !['~', ''].includes(x.text.trim())); // la vraie syllabe suivante (on saute les « ~ »)
+    const wordEnd = !nx || nx.line !== n.line || nx.newWord;
+    const t = n.text.trim(), cont = t === '~' || t === '';
+    return {s: +n.s.toFixed(3), d: +n.d.toFixed(3), m: n.ty === 'F' ? null : n.m, syl: cont ? '' : t + (wordEnd ? '' : '~'), line: n.line,
+            gold: n.ty === '*' || n.ty === 'G', rap: n.ty === 'R' || n.ty === 'G', cont};
+  });
+  // le jeu ignore l'octave : on ramène chaque phrase dans l'octave principale pour l'affichage
+  const med = v => { const a = v.slice().sort((p, q) => p - q); return a[a.length >> 1]; };
+  const pitched = notes.filter(n => n.m !== null), ctr = med(pitched.map(n => n.m));
+  [...new Set(pitched.map(n => n.line))].forEach(L => { const ph = pitched.filter(n => n.line === L), k = Math.round((ctr - med(ph.map(n => n.m))) / 12); ph.forEach(n => n.m += 12 * k); });
+  return {title: [head.TITLE, head.ARTIST].filter(Boolean).join(' – ') || 'Chanson UltraStar', notes};
+}
+function decodeText(buf) {
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(buf); } catch (e) { return new TextDecoder('windows-1252').decode(buf); }
+}
+const asDataURL = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+$('#ustar').onchange = async e => {
+  const fs = [...e.target.files], tf = fs.find(f => /\.txt$/i.test(f.name) || f.type === 'text/plain'), af = fs.find(f => f !== tf && (/^audio\//.test(f.type) || /\.(mp3|ogg|m4a|opus|wav|flac|aac)$/i.test(f.name)));
+  if (!tf || !af) return log('Il faut choisir les DEUX fichiers en même temps : la partition .txt et le fichier audio.');
+  try {
+    log('Lecture de la partition et de la chanson…');
+    const us = parseUltraStar(decodeText(await tf.arrayBuffer()));
+    const pk = {format: 'chante-juste-song', version: 'ultrastar', title: us.title, notes: us.notes, lyrics: '', inst: await asDataURL(af), voice: null};
+    await loadPack(JSON.stringify(pk));
+    log(`Chanson ajoutée : ${us.title} (${us.notes.filter(n => n.m !== null).length} notes, ${us.notes.filter(n => n.gold).length} dorées). Coche « Guide mélodie » pour entendre la mélodie à suivre.`);
+  } catch (err) { log('Import UltraStar impossible : ' + err.message); }
+  e.target.value = '';
+};
 $('#song').onchange = e => { if (mode) stop(); useSong(songs[+e.target.value]); };
 $('#pack').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
