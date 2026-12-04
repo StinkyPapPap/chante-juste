@@ -49,7 +49,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v9</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v10</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -70,6 +70,11 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
     <button id="bListen" class="alt" disabled>Écouter l'air</button>
     <button id="bPlay" disabled>3. Jouer</button>
     <button id="bStop" class="alt" disabled>Stop</button>
+  </div>
+  <div class="row" id="after" hidden>
+    <button id="bReplay" class="alt">Réécouter ma partie</button>
+    <button id="bReplayW" class="alt">Réécouter la phrase ratée</button>
+    <button id="bWorst">Rechanter la phrase ratée</button>
   </div>
   <div class="row"><button id="bGate" class="alt">Remettre le seuil au minimum</button></div>
   <fieldset>
@@ -187,17 +192,23 @@ async function restorePacks() {
     for (const x of all) await loadPack(x.text, false);
   } catch (e) {}
 }
+// Démarre un son à l'instant « when » ; s'il est déjà passé, on démarre tout de suite, au bon endroit du son
+function startBuf(b, when, dest) {
+  const src = ctx.createBufferSource(), now = ctx.currentTime; src.buffer = b; src.connect(dest || outGain());
+  if (when >= now) src.start(when); else if (now - when < b.duration) src.start(now, now - when);
+  nodes.push(src); return src;
+}
 function playSong(start, voiceVol) {
-  const src = ctx.createBufferSource(); src.buffer = song.inst; src.connect(outGain()); src.start(start + LEAD); nodes.push(src);
+  startBuf(song.inst, start + LEAD);
   if (!song.voice && voiceVol > 0) sung.forEach(n => { if (!n.rap) tone(mf(n.m), start + n.s, n.d, 'sine', 0.12 * Math.min(1, voiceVol * 2)); });
   if (song.voice && voiceVol > 0) {
-    const v = ctx.createBufferSource(), g = ctx.createGain(); v.buffer = song.voice; g.gain.value = voiceVol;
-    v.connect(g); g.connect(outGain()); v.start(start + LEAD); nodes.push(v);
+    const g = ctx.createGain(); g.gain.value = voiceVol; g.connect(outGain());
+    startBuf(song.voice, start + LEAD, g);
   }
 }
 
 let ctx, stream, an, buf, dec, out, nodes = [], mode = null, t0 = 0, gate = 0.002, micPeak = 0, micT = 0;
-let cal = null, game = null, trace = [], fileBuf = null;
+let cal = null, game = null, trace = [], fileBuf = null, recNode = null, last = null, replayEnd = 0;
 
 // ---------- Détection de hauteur (YIN) ----------
 function yin(b, sr) {
@@ -225,6 +236,9 @@ const lvl = r => Math.max(0, Math.min(1, (20 * Math.log10(r + 1e-9) + 60) / 60))
 // ---------- Audio ----------
 function outGain() { if (!out) { out = ctx.createGain(); out.connect(ctx.destination); } out.gain.value = $('#vol').value / 100; return out; }
 function tone(f, t, d, type, v) {
+  const now = ctx.currentTime;
+  if (t + d <= now) return;
+  if (t < now) { d -= now - t; t = now; }
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.type = type; o.frequency.value = f;
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.02);
@@ -234,6 +248,7 @@ function tone(f, t, d, type, v) {
 // Clic sans note (bruit filtré) : le détecteur ne peut pas le prendre pour une voix
 let noiseBuf = null;
 function tick(t, v) {
+  if (t < ctx.currentTime) return;
   if (!noiseBuf || noiseBuf.sampleRate !== ctx.sampleRate) {
     noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.08), ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -276,6 +291,15 @@ async function openMic() {
     await ctx.resume();
     micPeak = 0; micT = performance.now();
     const src = ctx.createMediaStreamSource(stream);
+    // Enregistrement de la voix (pour la réécoute) : morceaux de 4096 échantillons, gardés à mi-fréquence
+    recNode = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0; src.connect(recNode); recNode.connect(mute); mute.connect(ctx.destination);
+    recNode.onaudioprocess = e => {
+      if (mode !== 'game' || !game || game.range) return;
+      const x = e.inputBuffer.getChannelData(0), h = new Float32Array(x.length >> 1);
+      for (let i = 0; i < h.length; i++) h[i] = (x[2 * i] + x[2 * i + 1]) / 2;
+      game.rec.push({t: ctx.currentTime - x.length / ctx.sampleRate, d: h});
+    };
     // Filtre passe-haut : coupe la basse qui fuit du haut-parleur, garde la voix
     // Passe-haut doux à 40 Hz : laisse passer les voix très graves (jusqu'à ~56 Hz ; en dessous, on évite le ronflement du courant à 50 Hz)
     const hp = ctx.createBiquadFilter(), hp2 = ctx.createGain();
@@ -310,9 +334,10 @@ Ta voix est captée ${Math.round(med * 1000)} ms après le clic : décalage rég
 Si ton chant paraît toujours jugé en retard ou en avance, ajuste « Décalage micro » à la main.`);
 }
 
-function start(m) {
+function start(m, range) {
   ctx.resume();
   stopAudio(); trace = []; mode = m; t0 = ctx.currentTime + 0.3;
+  ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = true);
   if (m === 'tap') {
     t0 = ctx.currentTime + 0.8; taps = [];
     for (let i = 0; i < TAP_N; i++) tick(t0 + i * TAP_BEAT, 0.8);
@@ -331,8 +356,15 @@ function start(m) {
     else backing(t0);
     log('Test de silence : ne chante pas pendant 8 secondes…');
   } else {
-    game = {score: 0, combo: 0, best: 0, mult: 1, res: []};
-    notes.forEach(n => Object.assign(n, {fr: 0, hit: 0, first: null, done: false, ok: null}));
+    game = {score: 0, combo: 0, best: 0, mult: 1, res: [], rec: [], voice: [], range: range || null};
+    if (range) {
+      t0 = ctx.currentTime + 0.3 - range.from;
+      notes.forEach(n => { const inR = n.s >= range.from && n.s < range.to; Object.assign(n, {fr: 0, hit: 0, first: null, done: !inR}, inR ? {ok: null, ratio: null} : {}); });
+      upHud('–');
+      if (song.kind === 'file') playSong(t0, $('#guide').checked ? 0.35 : 0); else backing(t0);
+      return log(`Phrase à retravailler : « ${range.text} ». Elle arrive dans une seconde…`);
+    }
+    notes.forEach(n => Object.assign(n, {fr: 0, hit: 0, first: null, done: false, ok: null, ratio: null}));
     upHud('–');
     if (song.kind === 'file') { playSong(t0, $('#guide').checked ? 0.35 : 0); log(`C'est parti ! Le chant commence dans ${Math.round(sung[0].s)} s.`); }
     else { backing(t0); log('C\'est parti ! 4 temps de décompte, puis chante.'); }
@@ -340,6 +372,8 @@ function start(m) {
 }
 function resetBtns() {
   trace = []; $('#bStop').disabled = true; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = !an;
+  const can = !!(last && last.song === song); $('#after').hidden = !can;
+  ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = !can);
   ['#bEd', '#bEdCont', '#bEdBack', '#bEdSave', '#bExport'].forEach(b => $(b).disabled = false);
 }
 function stop(msg) {
@@ -362,6 +396,7 @@ Tu peux jouer.`);
 function judgeNote(n) {
   n.done = true;
   const ratio = n.fr ? n.hit / n.fr : 0;
+  n.ratio = ratio;
   if (ratio >= 0.5) {
     const dt = n.first - n.s;
     let [bonus, word] = dt < 0.1 ? [1.2, 'Parfait'] : dt < 0.18 ? [1, 'Bien'] : dt < 0.28 ? [0.8, 'OK'] : [0.6, 'En retard'];
@@ -374,12 +409,60 @@ function judgeNote(n) {
   game.res.push(ratio);
 }
 function maxScore() { let s = 0, c = 0; for (const n of sung) { c++; s += Math.round(100 * n.b * 1.2 * Math.min(4, 1 + Math.floor(c / 4)) * (n.gold ? 2 : 1)); } return s; }
+function lineText(L) {
+  const arr = notes.filter(n => n.line === L && n.syl && !n.cont);
+  return arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + n.syl.replace('~', '')).join('') || '♪';
+}
+function buildRec() {
+  const sr = ctx.sampleRate / 2, lat = $('#lat').value / 1000, len = Math.ceil((END + 1) * sr);
+  const b = ctx.createBuffer(1, len, sr), d = b.getChannelData(0);
+  for (const c of game.rec) {
+    const i0 = Math.round((c.t - t0 - lat) * sr);
+    for (let i = 0; i < c.d.length; i++) { const k = i0 + i; if (k >= 0 && k < len) d[k] = c.d[i]; }
+  }
+  let mx = 0; for (let i = 0; i < len; i += 5) mx = Math.max(mx, Math.abs(d[i]));
+  const gn = mx > 0 ? Math.min(8, 0.8 / mx) : 1; for (let i = 0; i < len; i++) d[i] *= gn; // volume remis à niveau
+  return b;
+}
+function worstLine() {
+  const byLine = {};
+  sung.forEach(n => { if (n.ratio !== null && n.ratio !== undefined) (byLine[n.line] = byLine[n.line] || []).push(n); });
+  let w = null;
+  for (const [L, ns] of Object.entries(byLine)) {
+    if (ns.length < 2) continue;
+    const r = ns.reduce((a, n) => a + n.ratio, 0) / ns.length;
+    if (!w || r < w.ratio) w = {line: +L, ratio: r, from: Math.max(0, ns[0].s - 1.2), to: ns.at(-1).s + ns.at(-1).d + 0.6};
+  }
+  if (w) w.text = lineText(w.line);
+  return w;
+}
 function finishGame() {
+  if (game.range) {
+    const r = game.res.length ? game.res.reduce((a, b) => a + b, 0) / game.res.length : 0, w = last.worst;
+    w.best = Math.max(w.best || 0, r);
+    return stop(`Phrase « ${w.text} » : ${Math.round(r * 100)} % juste (au départ : ${Math.round(w.ratio * 100)} %, ton record : ${Math.round(w.best * 100)} %).
+${r >= 0.8 ? 'Bien joué ! Tu peux relancer la chanson entière.' : 'Encore une fois ? « Rechanter la phrase ratée ».'}`);
+  }
+  last = {song, rec: buildRec(), voice: game.voice, worst: worstLine()};
   const pct = game.score / maxScore(), stars = [0.3, 0.45, 0.6, 0.75, 0.9].filter(x => pct >= x).length;
   const avg = game.res.reduce((a, b) => a + b, 0) / game.res.length, ok = sung.filter(n => n.ok).length;
   stop(`Fin ! ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
 Score ${game.score} (${Math.round(pct * 100)} % du max)
-Notes réussies ${ok}/${sung.length} · Justesse moyenne ${Math.round(avg * 100)} % · Meilleur combo ${game.best}`);
+Notes réussies ${ok}/${sung.length} · Justesse moyenne ${Math.round(avg * 100)} % · Meilleur combo ${game.best}${last.worst ? `
+À retravailler : « ${last.worst.text} » (${Math.round(last.worst.ratio * 100)} % juste).` : ''}
+Réécoute ta partie ou rechante la phrase ratée avec les boutons ci-dessus.`);
+}
+// ---------- Réécoute ----------
+function replay(from, to) {
+  if (!last || last.song !== song) return log('Joue d\'abord une partie de cette chanson.');
+  ctx.resume(); stopAudio(); trace = []; mode = 'replay';
+  t0 = ctx.currentTime + 0.25 - from; replayEnd = to;
+  if (song.kind === 'file') playSong(t0, 0); else backing(t0, false);
+  const vg = ctx.createGain(); vg.gain.value = 1.2; vg.connect(ctx.destination);
+  startBuf(last.rec, t0, vg);
+  $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+  ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = true);
+  log('Réécoute : ta voix (points blancs) sur la partition. Barres vertes = justes, rouges = ratées.');
 }
 function upHud(j) { $('#score').textContent = game.score; $('#combo').textContent = game.combo; $('#mult').textContent = '×' + game.mult; $('#judge').textContent = j; }
 
@@ -402,11 +485,12 @@ function frame() {
       if (micPeak < 1e-5) log("Le micro ne renvoie aucun son. Réessaie « 1. Autoriser le micro », ou ferme l'onglet et rouvre la page.");
     }
     const live = mode === 'game' || mode === 'listen';
-    st = live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
+    st = mode === 'replay' ? ctx.currentTime - t0 : live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
     const cur = live || mode === 'cal' ? notes.find(n => n.m !== null && st >= n.s && st < n.s + n.d) : null;
     {
       if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
-      trace.push({t: st, m: voice}); while (trace.length && trace[0].t < st - 3) trace.shift();
+      if (mode !== 'replay') { trace.push({t: st, m: voice}); while (trace.length && trace[0].t < st - 3) trace.shift(); }
+      if (mode === 'replay') { lyrics(st); if (st > replayEnd) stop('Fin de la réécoute.'); }
       if (mode === 'tap' && voiced && !wasVoiced && ctx.currentTime - lastOn > 0.35) { taps.push(ctx.currentTime); lastOn = ctx.currentTime; }
       wasVoiced = voiced;
       if (mode === 'listen') { lyrics(st); if (st > END + 0.2) stop("Fin de l'écoute. À toi : appuie sur 3. Jouer."); }
@@ -419,10 +503,11 @@ function frame() {
         if (st > cal.dur) finishCal();
       }
       if (mode === 'game') {
-        if (cur) { cur.fr++; if (voice !== null && (cur.rap || Math.abs(voice - cur.m) <= +$('#diff').value)) { cur.hit++; if (cur.first === null) cur.first = st; } }
+        if (st >= 0 && !game.range) game.voice.push({t: st, m: voice});
+        if (cur && !cur.done) { cur.fr++; if (voice !== null && (cur.rap || Math.abs(voice - cur.m) <= +$('#diff').value)) { cur.hit++; if (cur.first === null) cur.first = st; } }
         notes.forEach(n => { if (n.m !== null && !n.done && st >= n.s + n.d) judgeNote(n); });
         lyrics(st);
-        if (st > END + 0.2) finishGame();
+        if (st > (game.range ? game.range.to : END + 0.2)) finishGame();
       }
     }
   }
@@ -444,7 +529,7 @@ function draw(st) {
   if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const lo = song.lo, hi = song.hi, y = m => H - 16 - (m - lo) / (hi - lo) * (H - 32), px = W / 4, head = W * 0.25;
-  const showNotes = mode === 'game' || mode === 'listen', t = st === null ? 0 : st, x = s => head + (s - t) * px;
+  const showNotes = mode === 'game' || mode === 'listen' || mode === 'replay', t = st === null ? 0 : st, x = s => head + (s - t) * px;
   g.strokeStyle = '#2c2442'; g.lineWidth = 1;
   for (let m = lo; m <= hi; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) { g.beginPath(); g.moveTo(0, y(m)); g.lineTo(W, y(m)); g.stroke(); }
   if (showNotes) for (const n of sung) {
@@ -454,7 +539,7 @@ function draw(st) {
   }
   g.strokeStyle = '#f3eefc'; g.globalAlpha = .5; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
   g.fillStyle = '#ffffff';
-  for (const p of trace) if (p.m !== null) { g.beginPath(); g.arc(x(p.t), y(Math.max(lo - 1, Math.min(hi + 1, p.m))), 3, 0, 7); g.fill(); }
+  for (const p of (mode === 'replay' ? last.voice : trace)) if (p.m !== null && x(p.t) > -6 && x(p.t) < W + 6) { g.beginPath(); g.arc(x(p.t), y(Math.max(lo - 1, Math.min(hi + 1, p.m))), 3, 0, 7); g.fill(); }
   if (mode === 'tap') {
     const i = Math.round((ctx.currentTime - t0) / TAP_BEAT), ph = ((ctx.currentTime - t0) / TAP_BEAT) % 1;
     g.fillStyle = '#7b5cff'; g.globalAlpha = ph >= 0 && ph < 0.15 ? 0.5 : 0.15; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
@@ -479,6 +564,9 @@ $('#mode').onchange = e => {
 $('#mic').onchange = () => { if (an) log('Micro changé : réautorise le micro pour l\'appliquer.'); };
 $('#bPlay').onclick = () => start('game');
 $('#bListen').onclick = () => start('listen');
+$('#bReplay').onclick = () => replay(0, END + 0.3);
+$('#bReplayW').onclick = () => { const w = last && last.worst; if (w) replay(w.from, w.to); else log('Pas de phrase à retravailler.'); };
+$('#bWorst').onclick = () => { const w = last && last.worst; if (w) start('game', w); else log('Pas de phrase à retravailler.'); };
 $('#bGate').onclick = () => { gate = 0.002; log('Seuil remis au minimum (−54 dB).'); };
 $('#bStop').onclick = () => stop('Arrêté.');
 $('#vol').oninput = e => { $('#volo').value = e.target.value; if (out) out.gain.value = e.target.value / 100; };
