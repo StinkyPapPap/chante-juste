@@ -137,19 +137,103 @@ def build_notes(syls, span, sec, pitch_fn, act=None):
         for o in ph: o['m'] += 12 * k
     return out
 
-def pitch_track(y22):
+# ---------- 4. Hauteur des notes
+def pitch_track(y16):
+    """Courbe de hauteur à 100 trames/s. FCPE (modèle entraîné sur du chant, robuste aux restes
+    d'instruments) si disponible, sinon pYIN. Renvoie fn(st, en) -> note MIDI de la syllabe."""
     import librosa
-    f0, vf, _ = librosa.pyin(y22, fmin=65, fmax=1050, sr=22050, frame_length=2048, hop_length=220)
-    midi = np.where(vf, 69 + 12 * np.log2(np.nan_to_num(f0, nan=440) / 440), np.nan)
-    import librosa as lb
-    db = 20 * np.log10(lb.feature.rms(y=y22, frame_length=1024, hop_length=220)[0] + 1e-6)
+    T = len(y16) // 160
+    try:
+        import torch
+        from torchfcpe import spawn_bundled_infer_model
+        dev = 'cuda' if torch.cuda.is_available() else 'cpu'
+        mdl = spawn_bundled_infer_model(dev)
+        with torch.no_grad():
+            f0 = mdl.infer(torch.from_numpy(y16).float()[None, :, None].to(dev),
+                           sr=16000, decoder_mode='local_argmax', threshold=0.006, f0_min=60, f0_max=1000,
+                           interp_uv=False, output_interp_target_length=T)
+        f0 = f0.squeeze().cpu().numpy(); how = 'fcpe'
+    except Exception as e:
+        print('FCPE indisponible, pYIN à la place :', e)
+        f, vf, _ = librosa.pyin(y16, fmin=60, fmax=1000, sr=16000, frame_length=1600, hop_length=160)
+        f0 = np.where(vf, np.nan_to_num(f), 0)[:T]; how = 'pyin'
+    midi = np.where(f0 > 0, 69 + 12 * np.log2(np.maximum(f0, 1) / 440), np.nan)
+    db = 20 * np.log10(librosa.feature.rms(y=y16, frame_length=640, hop_length=160)[0][:T] + 1e-6)
     act = db > np.percentile(db[db > -60], 20) if np.any(db > -60) else db > -40
+    def core(st, en):
+        # la voyelle : on saute l'attaque (consonne, glissé) et la toute fin
+        d = en - st; a = int((st + min(0.25 * d, 0.12)) * 100); b = max(a + 2, int((en - min(0.1 * d, 0.05)) * 100))
+        return midi[a:b]
     def fn(st, en):
-        seg = midi[int(st * 100) + 2:max(int(st * 100) + 3, int(en * 100))]
-        seg = seg[~np.isnan(seg)]
-        return int(round(float(np.median(seg)))) if len(seg) else None
-    fn.act = act
+        m = core(st, en); m = m[~np.isnan(m)]
+        if not len(m): return None
+        votes = {}
+        for x in m: r = int(round(x)); votes[r] = votes.get(r, 0) + 1 - abs(x - r)
+        return max(votes, key=votes.get)
+    fn.act, fn.midi, fn.how = act, midi, how
     return fn
+
+def split_melismas(notes, midi, min_run=0.18):
+    """Une syllabe tenue qui change de hauteur (vocalise) devient plusieurs notes liées."""
+    from scipy.ndimage import median_filter
+    out = []
+    for n in notes:
+        if n['d'] < 2 * min_run + 0.1: out.append(n); continue
+        a, b = int(n['s'] * 100), int((n['s'] + n['d']) * 100)
+        m = midi[a:b].copy()
+        if np.isnan(m).mean() > 0.5: out.append(n); continue
+        m = median_filter(np.round(np.nan_to_num(m, nan=-1)), size=9)
+        runs, k = [], 0
+        while k < len(m):
+            j = k
+            while j < len(m) and m[j] == m[k]: j += 1
+            if m[k] > 0 and (j - k) / 100 >= min_run:
+                if runs and runs[-1][2] == m[k]: runs[-1][1] = j
+                else: runs.append([k, j, m[k]])
+            k = j
+        # deux notes voisines à un demi-ton d'écart et brèves : c'est du vibrato, pas une vocalise
+        runs = [r for i, r in enumerate(runs) if i == 0 or abs(r[2] - runs[i - 1][2]) >= 2 or (r[1] - r[0]) >= 30]
+        if len(runs) < 2: out.append(n); continue
+        cuts = [n['s']] + [n['s'] + r[0] / 100 for r in runs[1:]] + [n['s'] + n['d']]
+        for i, r in enumerate(runs):
+            o = dict(n, s=round(cuts[i], 3), d=round(cuts[i + 1] - cuts[i], 3), m=int(r[2]))
+            if i: o.update(syl='', cont=True)
+            out.append(o)
+    return out
+
+def fold_outliers(notes):
+    """Une note isolée à plus d'une demi-octave du reste de sa phrase est presque toujours une
+    erreur d'octave (souffle, attaque) : on la ramène dans l'octave de la phrase."""
+    from collections import defaultdict
+    by = defaultdict(list)
+    for n in notes: by[n['line']].append(n)
+    for ns in by.values():
+        med = float(np.median([n['m'] for n in ns]))
+        for n in ns:
+            while n['m'] - med > 7: n['m'] -= 12
+            while med - n['m'] > 7: n['m'] += 12
+
+def harmonize_repeats(notes):
+    """Les refrains reviennent plusieurs fois : là où la majorité des répétitions s'accorde
+    sur une note, on l'applique aux autres (une erreur isolée est corrigée)."""
+    from collections import Counter, defaultdict
+    lines = defaultdict(list)
+    for n in notes:
+        if not n.get('cont'): lines[n['line']].append(n)
+    groups = defaultdict(list)
+    for L, ns in lines.items():
+        groups[' '.join(re.sub(r'[^a-z~]', '', n['syl'].lower()) for n in ns)].append(ns)
+    fixed = 0
+    for reps in groups.values():
+        if len(reps) < 3: continue
+        for i in range(len(reps[0])):
+            col = [r[i]['m'] for r in reps]
+            val, c = Counter(col).most_common(1)[0]
+            if c * 2 > len(col):
+                for r in reps:
+                    if r[i]['m'] != val and not any(x.get('cont') for x in notes if x['line'] == r[i]['line'] and x['s'] > r[i]['s'] and x['s'] < r[i]['s'] + r[i]['d'] + 0.01):
+                        r[i]['m'] = val; fixed += 1
+    return fixed
 
 def run(raw_bytes, log=print, emit=emissions):
     import librosa
@@ -161,7 +245,11 @@ def run(raw_bytes, log=print, emit=emissions):
     log(f'{len(syls)} syllabes, {len(toks)} lettres à placer sur {lp.shape[0]} trames')
     span = ctc_align(lp, [vocab[c] for c in toks], blank)
     log('Calcul des notes…')
-    pf = pitch_track(librosa.resample(y16, orig_sr=16000, target_sr=22050))
+    pf = pitch_track(y16)
     notes = build_notes(syls, span, sec, pf, pf.act)
-    pk['notes'] = notes; pk['version'] = 4; pk['aligned_by'] = 'wav2vec2-ctc'
+    notes = split_melismas(notes, pf.midi)
+    fold_outliers(notes)
+    fixed = harmonize_repeats(notes)
+    log(f'Hauteur : {pf.how}, {sum(1 for n in notes if n.get("cont"))} vocalises découpées, {fixed} notes de refrain harmonisées')
+    pk['notes'] = notes; pk['version'] = 7; pk['aligned_by'] = 'wav2vec2-ctc + ' + pf.how
     return pk
