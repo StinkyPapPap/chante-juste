@@ -49,7 +49,7 @@ output{width:56px;text-align:right;color:var(--mute);font-size:14px}
 </head>
 <body>
 <main>
-  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v10</small></h1>
+  <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v11</small></h1>
   <p class="sub">Mode écouteurs par défaut (filaires ou Bluetooth). Le mode haut-parleur reste disponible dans les réglages.</p>
 
   <div id="stage"><canvas id="cv"></canvas></div>
@@ -470,7 +470,7 @@ function upHud(j) { $('#score').textContent = game.score; $('#combo').textConten
 const cv = $('#cv'), g = cv.getContext('2d');
 function frame() {
   requestAnimationFrame(frame);
-  let st = null, voice = null;
+  let st = null, voice = null, hear = null;
   if (an) {
     an.getFloatTimeDomainData(buf);
     for (let i = 0; i < dec.length; i++) dec[i] = (buf[2 * i] + buf[2 * i + 1]) / 2;
@@ -486,6 +486,8 @@ function frame() {
     }
     const live = mode === 'game' || mode === 'listen';
     st = mode === 'replay' ? ctx.currentTime - t0 : live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
+    // Ce que l'oreille entend maintenant : le défilement suit le son, pas le micro (le micro a son propre retard).
+    hear = live || mode === 'cal' ? ctx.currentTime - t0 - Math.min($('#lat').value / 1000, ctx.outputLatency || ctx.baseLatency || 0) : st;
     const cur = live || mode === 'cal' ? notes.find(n => n.m !== null && st >= n.s && st < n.s + n.d) : null;
     {
       if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
@@ -493,7 +495,7 @@ function frame() {
       if (mode === 'replay') { lyrics(st); if (st > replayEnd) stop('Fin de la réécoute.'); }
       if (mode === 'tap' && voiced && !wasVoiced && ctx.currentTime - lastOn > 0.35) { taps.push(ctx.currentTime); lastOn = ctx.currentTime; }
       wasVoiced = voiced;
-      if (mode === 'listen') { lyrics(st); if (st > END + 0.2) stop("Fin de l'écoute. À toi : appuie sur 3. Jouer."); }
+      if (mode === 'listen') { lyrics(hear); if (st > END + 0.2) stop("Fin de l'écoute. À toi : appuie sur 3. Jouer."); }
     }
     if (mode === 'tap' && ctx.currentTime > t0 + TAP_N * TAP_BEAT + 0.4) finishTap();
     if (mode) {
@@ -506,12 +508,12 @@ function frame() {
         if (st >= 0 && !game.range) game.voice.push({t: st, m: voice});
         if (cur && !cur.done) { cur.fr++; if (voice !== null && (cur.rap || Math.abs(voice - cur.m) <= +$('#diff').value)) { cur.hit++; if (cur.first === null) cur.first = st; } }
         notes.forEach(n => { if (n.m !== null && !n.done && st >= n.s + n.d) judgeNote(n); });
-        lyrics(st);
+        lyrics(hear);
         if (st > (game.range ? game.range.to : END + 0.2)) finishGame();
       }
     }
   }
-  if (mode === 'edit') { edTick(); drawEdit(); } else draw(st);
+  if (mode === 'edit') { edTick(); drawEdit(); } else draw(hear);
 }
 function lyrics(st) {
   const cur = notes.find(n => st >= n.s && st < n.s + n.d) || notes[0], line = cur.line;

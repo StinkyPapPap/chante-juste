@@ -97,11 +97,14 @@ def emissions(y16, model_name='facebook/wav2vec2-large-960h-lv60-self', log=prin
     return lp, len(y16) / sr / lp.shape[0], vocab, blank
 
 # ---------- 5. Syllabes -> notes
+ADVANCE = 0.10   # mesuré sur Roulette : la voix démarre ~0,1 s avant la lettre détectée
+
+
 def build_notes(syls, span, sec, pitch_fn, act=None):
     times = []
     for s in syls:
         if s['a'] is None or span[s['a']][0] is None: times.append(None); continue
-        st = span[s['a']][0] * sec
+        st = max(0.0, span[s['a']][0] * sec - ADVANCE)   # le modèle repère la lettre un peu après l'attaque réelle
         en = (span[s['b']][1] + 1) * sec
         times.append([st, en])
     # syllabe sans lettre reconnue : placée entre ses voisines
