@@ -173,31 +173,55 @@ def pitch_track(y16):
     fn.act, fn.midi, fn.how = act, midi, how
     return fn
 
-def split_melismas(notes, midi, min_run=0.18):
-    """Une syllabe tenue qui change de hauteur (vocalise) devient plusieurs notes liées."""
-    from scipy.ndimage import median_filter
+def _steps(x, lam=4.0, minlen=7):
+    """Découpe une courbe de hauteur (demi-tons, 100 trames/s) en paliers par programmation dynamique :
+    coût = écart au palier + pénalité par palier. Une petite ondulation (vibrato) reste dans un palier,
+    une vraie note de passage, même brève (70 ms), devient un palier."""
+    n = len(x); c1 = np.concatenate([[0], np.cumsum(x)]); c2 = np.concatenate([[0], np.cumsum(x * x)])
+    best = np.full(n + 1, np.inf); best[0] = 0; arg = np.zeros(n + 1, int)
+    for j in range(minlen, n + 1):
+        i = np.arange(0, j - minlen + 1)
+        v = best[i] + (c2[j] - c2[i]) - (c1[j] - c1[i]) ** 2 / (j - i) + lam
+        k = int(np.argmin(v)); best[j] = v[k]; arg[j] = i[k]
+    if not np.isfinite(best[n]): return [[0, n, int(round(float(np.median(x))))]]
+    out, j = [], n
+    while j > 0: i = arg[j]; out.append([i, j, int(round(float(np.median(x[i:j]))))]); j = i
+    return out[::-1]
+
+def split_melismas(notes, midi, min_note=0.08):
+    """Une syllabe tenue qui change de hauteur (vocalise, petit arpège) devient plusieurs notes liées."""
     out = []
     for n in notes:
-        if n['d'] < 2 * min_run + 0.1: out.append(n); continue
         a, b = int(n['s'] * 100), int((n['s'] + n['d']) * 100)
-        m = midi[a:b].copy()
-        if np.isnan(m).mean() > 0.5: out.append(n); continue
-        m = median_filter(np.round(np.nan_to_num(m, nan=-1)), size=9)
-        runs, k = [], 0
-        while k < len(m):
-            j = k
-            while j < len(m) and m[j] == m[k]: j += 1
-            if m[k] > 0 and (j - k) / 100 >= min_run:
-                if runs and runs[-1][2] == m[k]: runs[-1][1] = j
-                else: runs.append([k, j, m[k]])
-            k = j
-        # deux notes voisines à un demi-ton d'écart et brèves : c'est du vibrato, pas une vocalise
-        runs = [r for i, r in enumerate(runs) if i == 0 or abs(r[2] - runs[i - 1][2]) >= 2 or (r[1] - r[0]) >= 30]
-        if len(runs) < 2: out.append(n); continue
-        cuts = [n['s']] + [n['s'] + r[0] / 100 for r in runs[1:]] + [n['s'] + n['d']]
-        for i, r in enumerate(runs):
-            o = dict(n, s=round(cuts[i], 3), d=round(cuts[i + 1] - cuts[i], 3), m=int(r[2]))
-            if i: o.update(syl='', cont=True)
+        x = midi[a:b].copy(); ok = ~np.isnan(x)
+        if b - a < 2 * 7 or ok.mean() < 0.5: out.append(n); continue
+        x = np.interp(np.arange(len(x)), np.where(ok)[0], x[ok])
+        st = _steps(x)
+        def merge():
+            k = 0
+            while k < len(st) - 1:                       # deux paliers voisins sur la même note : un seul
+                if st[k][2] == st[k + 1][2]: st[k][1] = st[k + 1][1]; del st[k + 1]
+                else: k += 1
+        merge()
+        changed = True
+        while changed and len(st) > 1:
+            changed = False
+            for k, (i, j, m) in enumerate(st):
+                short = (j - i) / 100 < min_note
+                scoop = k == 0 and (j - i) / 100 < 0.15 and 0 < st[1][2] - m <= 3          # attaque par en dessous
+                droop = k == len(st) - 1 and (j - i) / 100 < 0.15 and 0 < st[k - 1][2] - m <= 3   # voix qui retombe en fin de note
+                jump = abs(m - st[k - 1 if k else 1][2]) > 7                              # saut aberrant
+                if short or scoop or droop or jump:
+                    nb = k - 1 if k and (k == len(st) - 1 or st[k - 1][1] - st[k - 1][0] >= st[k + 1][1] - st[k + 1][0]) else k + 1
+                    if nb < k: st[nb][1] = j
+                    else: st[nb][0] = i
+                    del st[k]; merge(); changed = True; break
+        if len(st) < 2: out.append(n); continue
+        for k, (i, j, m) in enumerate(st):
+            s0 = n['s'] if k == 0 else n['s'] + i / 100
+            s1 = n['s'] + n['d'] if k == len(st) - 1 else n['s'] + j / 100
+            o = dict(n, s=round(s0, 3), d=round(s1 - s0, 3), m=m)
+            if k: o.update(syl='', cont=True)
             out.append(o)
     return out
 
