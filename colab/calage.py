@@ -129,12 +129,8 @@ def build_notes(syls, span, sec, pitch_fn, act=None):
         if o['m'] is None:
             o['m'] = next((x['m'] for x in out[k + 1:] if x['m'] is not None), None) or \
                      next((x['m'] for x in out[:k][::-1] if x['m'] is not None), 55)
-    med = lambda v: float(np.median(v))
-    ctr = med([o['m'] for o in out])                             # chaque phrase dans l'octave principale
-    for L in set(o['line'] for o in out):
-        ph = [o for o in out if o['line'] == L]
-        k = round((ctr - med([o['m'] for o in ph])) / 12)
-        for o in ph: o['m'] += 12 * k
+    # pas de recentrage des phrases sur une octave commune : le détecteur de chant donne la bonne octave,
+    # et déplacer une phrase entière cassait la mélodie (couplets graves, refrains aigus)
     return out
 
 # ---------- 4. Hauteur des notes
@@ -226,16 +222,16 @@ def split_melismas(notes, midi, min_note=0.08):
     return out
 
 def fold_outliers(notes):
-    """Une note isolée à plus d'une demi-octave du reste de sa phrase est presque toujours une
-    erreur d'octave (souffle, attaque) : on la ramène dans l'octave de la phrase."""
-    from collections import defaultdict
-    by = defaultdict(list)
-    for n in notes: by[n['line']].append(n)
-    for ns in by.values():
-        med = float(np.median([n['m'] for n in ns]))
-        for n in ns:
-            while n['m'] - med > 7: n['m'] -= 12
-            while med - n['m'] > 7: n['m'] += 12
+    """Une note isolée à plus de 9 demi-tons de ses deux voisines est presque toujours une erreur
+    d'octave du détecteur : on la ramène vers ses voisines. Les vrais changements de registre
+    (couplet grave, refrain aigu) touchent plusieurs notes de suite et ne sont pas modifiés."""
+    for k in range(1, len(notes) - 1):
+        p, n, q = notes[k - 1]['m'], notes[k]['m'], notes[k + 1]['m']
+        if abs(p - q) <= 5 and abs(n - p) > 9 and abs(n - q) > 9:
+            ref = (p + q) / 2
+            while n - ref > 6: n -= 12
+            while ref - n > 6: n += 12
+            notes[k]['m'] = n
 
 def harmonize_repeats(notes):
     """Les refrains reviennent plusieurs fois : là où la majorité des répétitions s'accorde
