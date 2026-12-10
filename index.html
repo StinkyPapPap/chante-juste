@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chante Juste</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14101f">
+<link rel="icon" href="icon-192.png">
+<style>
+/* Prototype étape 1 : la détection de la voix tient-elle sans casque ? */
+:root{--bg:#14101f;--panel:#1f1930;--line:#2c2442;--ink:#f3eefc;--mute:#a79cc0;--note:#5b4b8a;--hit:#3ee08f;--near:#ffc94a;--miss:#ff5d73;--acc:#7b5cff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px 14px 48px}
+h1{font-size:20px;margin:4px 0 2px}
+.sub{color:var(--mute);font-size:13px;margin:0 0 10px}
+#stage{position:relative;height:40vh;min-height:230px;background:var(--panel);border-radius:14px;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+main.fixing .hud,main.fixing .live,main.fixing #lyric,main.fixing #fix .hint{display:none}main.fixing #stage{height:34vh}
+#stage.edit{touch-action:none;outline:3px solid var(--near);outline-offset:-3px}
+textarea{width:100%;font:15px/1.5 system-ui,sans-serif;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.hud{display:flex;justify-content:space-between;margin:8px 2px;font-size:13px;color:var(--mute)}
+.hud b{display:block;color:var(--ink);font-size:20px}
+#lyric{text-align:center;font-size:24px;font-weight:700;min-height:60px;margin:4px 0}
+#lyric .on{color:var(--near)}#lyric .past{color:var(--mute)}
+#lyric small{display:block;font-size:15px;color:var(--mute);font-weight:400}
+.live{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--mute);margin:6px 2px}
+#lconf{white-space:nowrap;font-size:13px}
+#lnote{width:104px;white-space:nowrap;color:var(--ink);font-weight:700}
+.meter{flex:1;height:10px;background:var(--line);border-radius:5px;position:relative;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--hit);width:0}
+.meter u{position:absolute;top:0;bottom:0;width:3px;background:var(--miss);left:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+button{flex:1 1 140px;min-height:48px;border:0;border-radius:12px;background:var(--acc);color:#fff;font:600 16px system-ui,sans-serif;padding:0 12px;cursor:pointer}
+button.alt{background:var(--line);color:var(--ink)}
+button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--near);outline-offset:2px}
+fieldset{border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:8px 12px}
+legend{color:var(--mute);font-size:13px;padding:0 4px}
+label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0;font-size:15px}
+input[type=range]{flex:1;max-width:50%}
+input[type=checkbox]{width:22px;height:22px}
+select{font-size:16px;padding:6px;border-radius:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+output{width:56px;text-align:right;color:var(--mute);font-size:14px}
+#log{font-size:15px;white-space:pre-wrap;background:var(--panel);border-radius:12px;padding:10px 12px;min-height:44px}
+.hint{font-size:13px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+[hidden]{display:none!important}
+section[data-tab]{display:none}
+body[data-tab=play] section[data-tab=play],body[data-tab=songs] section[data-tab=songs],body[data-tab=fix] section[data-tab=fix],body[data-tab=set] section[data-tab=set]{display:block}
+#playArea{display:none}body[data-tab=play] #playArea,body[data-tab=fix] #playArea,body.editing #playArea{display:block}
+body[data-tab=fix] .hud,body[data-tab=fix] .live,body[data-tab=fix] #lyric{display:none}
+body[data-tab=fix] #playArea{position:sticky;top:0;z-index:3;background:var(--bg);padding-top:4px}body[data-tab=fix] #stage{height:30vh;min-height:190px}
+header{display:flex;flex-direction:column;gap:0}header .cur{margin:2px 0 8px}
+main{padding-bottom:96px}
+#tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--panel);border-top:1px solid var(--line);padding:4px max(4px,env(safe-area-inset-left)) calc(4px + env(safe-area-inset-bottom));z-index:5}
+#tabs button{flex:1 1 0;min-height:56px;background:none;color:var(--mute);font-size:20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;padding:0}
+#tabs button span{font-size:12px;font-weight:600}
+#tabs button.on{color:var(--ink);background:var(--line)}
+details{border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:8px 12px}summary{cursor:pointer;color:var(--mute);font-size:14px;min-height:32px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Chante Juste <small style="font-size:13px;color:var(--mute);font-weight:400">prototype · v16</small></h1>
+    <label class="cur">Chanson <select id="song" style="max-width:70%"><option value="0">Au clair de la lune</option></select></label>
+  </header>
+
+  <div id="playArea">
+    <div id="stage"><canvas id="cv"></canvas></div>
+    <div class="hud">
+      <span>Score<b id="score">0</b></span>
+      <span>Combo<b id="combo">0</b></span>
+      <span>Multi<b id="mult">×1</b></span>
+      <span>Jugement<b id="judge">–</b></span>
+    </div>
+    <div id="lyric">&nbsp;<small>&nbsp;</small></div>
+    <div class="live"><span id="lnote">–</span><div class="meter"><i id="lvl"></i><u id="gatem"></u></div><span id="lconf">–</span></div>
+  </div>
+
+  <section data-tab="play">
+    <div class="row">
+      <button id="bMic">1. Autoriser le micro</button>
+      <button id="bCal" disabled>2. Calibrer la latence</button>
+    </div>
+    <div class="row">
+      <button id="bListen" class="alt" disabled>Écouter l'air</button>
+      <button id="bPlay" disabled>3. Jouer</button>
+      <button id="bStop" class="alt" disabled>Stop</button>
+    </div>
+    <div class="row" id="after" hidden>
+      <button id="bReplay" class="alt">Réécouter ma partie</button>
+      <button id="bReplayW" class="alt">Réécouter la phrase ratée</button>
+      <button id="bWorst">Rechanter la phrase ratée</button>
+    </div>
+    <label>Difficulté
+      <select id="diff"><option value="1.5">Facile ±1,5</option><option value="1" selected>Normal ±1</option><option value="0.5">Expert ±0,5</option></select>
+    </label>
+    <label>Guide mélodie (entendre la voix originale doucement) <input type="checkbox" id="guide"></label>
+  </section>
+
+  <section data-tab="songs">
+    <fieldset>
+      <legend>Ajouter une chanson</legend>
+      <label>Paquet chanson (.json) <input type="file" id="pack" accept=".json,application/json" style="max-width:55%"></label>
+      <label>UltraStar (.txt + MP3) <input type="file" id="ustar" multiple accept=".txt,text/plain,audio/*" style="max-width:55%"></label>
+      <p class="hint">UltraStar : sélectionne <b>en même temps</b> le fichier .txt de la partition et le fichier audio (appui long pour en choisir plusieurs).</p>
+      <p class="hint">Un paquet chanson contient l'instrumental, la voix originale et la partition. Il reste mémorisé dans l'app, sur ton téléphone.</p>
+      <div class="row"><button id="bExport" class="alt">Exporter la chanson choisie (fichier à partager)</button></div>
+    </fieldset>
+    <details>
+      <summary>Faire la partition à la main (tape en rythme)</summary>
+      <fieldset id="editor" hidden>
+        <legend>Éditeur de partition (tape en rythme)</legend>
+        <p class="hint">Les paroles, une ligne par phrase, syllabes séparées par des tirets (prob-lem). Corrige les coupures si besoin avant de commencer.</p>
+        <textarea id="lyr" rows="6" spellcheck="false"></textarea>
+        <p class="hint">Pendant l'écoute : <b>appuie</b> sur la zone encadrée au début de chaque syllabe, <b>relâche</b> à sa fin. Avec deux pouces, tu peux enchaîner les syllabes collées. La syllabe à taper est en jaune.</p>
+        <div class="row">
+          <button id="bEd">Commencer</button>
+          <button id="bEdCont" class="alt">Continuer</button>
+        </div>
+        <div class="row"><button id="bEdStop" class="alt">Arrêter</button></div>
+        <div class="row">
+          <button id="bEdBack" class="alt">Refaire la ligne</button>
+          <button id="bEdSave">Calculer les notes</button>
+        </div>
+        <label>Décalage des tapes (ms) <input type="range" id="edlat" min="0" max="400" value="100"><output id="edlato">100</output></label>
+      </fieldset>
+    </details>
+  </section>
+
+  <section data-tab="fix">
+    <p id="fixNone" class="hint">La retouche marche sur une chanson importée : choisis-la en haut, dans « Chanson ».</p>
+    <fieldset id="fix" hidden>
+      <legend>Retouche de la partition <b id="fxCur" style="color:var(--near)"></b></legend>
+      <p class="hint">Pour corriger les dernières notes. Touche une note pour la choisir, glisse le doigt pour avancer ou reculer dans la chanson. Les notes entourées d'orange sont celles dont l'outil n'est pas sûr. « Écouter ici » joue la voix originale à gauche et la partition au synthé à droite (au casque).</p>
+      <div class="row" hidden><button id="fxOpen">Ouvrir la retouche</button><button id="fxClose" class="alt" disabled>Fermer</button></div>
+      <div class="row"><button id="fxPrev" class="alt">◀ Note</button><button id="fxNext" class="alt">Note ▶</button><button id="fxDoubt" class="alt">Prochaine incertaine</button></div>
+      <div class="row"><button id="fxUp">▲ ½ ton</button><button id="fxDown">▼ ½ ton</button><button id="fxListen">▶ Écouter ici</button></div>
+      <div class="row"><button id="fxEarly" class="alt">◀ Plus tôt</button><button id="fxLate" class="alt">Plus tard ▶</button><button id="fxShort" class="alt">Plus courte</button><button id="fxLong" class="alt">Plus longue</button></div>
+      <div class="row"><button id="fxDel" class="alt">Supprimer</button><button id="fxMerge" class="alt">Fusionner avec la suivante</button><button id="fxUndo" class="alt">Annuler</button></div>
+      <div class="row"><button id="fxSave">Enregistrer la partition</button></div>
+      <div class="row"><button id="fxAll" class="alt">Écouter toute la chanson au casque (voix à gauche, synthé à droite)</button></div>
+    </fieldset>
+  </section>
+
+  <section data-tab="set">
+    <fieldset>
+      <legend>Réglages</legend>
+      <label>Je joue avec
+        <select id="mode"><option value="ear">des écouteurs</option><option value="hp">le haut-parleur</option></select>
+      </label>
+      <label>Micro <select id="mic" style="max-width:60%"><option value="">par défaut</option></select></label>
+      <label>Annulation d'écho du téléphone <input type="checkbox" id="aec"></label>
+      <label>Volume musique <input type="range" id="vol" min="0" max="100" value="60"><output id="volo">60</output></label>
+      <label>Décalage micro (ms) <input type="range" id="lat" min="0" max="600" value="120"><output id="lato">120</output></label>
+      <label>« Écouter l'air » en mode vérification (voix à gauche, synthé à droite) <input type="checkbox" id="verif"></label>
+      <details><summary>Avancé : test de silence avec un fichier audio</summary>
+      <label>Test de silence avec
+        <select id="calsrc"><option value="synth">la musique du jeu</option><option value="file">mon fichier audio</option></select>
+      </label>
+      <label>Fichier audio <input type="file" id="file" accept="audio/*" style="max-width:55%"></label>
+      </details>
+      <div class="row"><button id="bGate" class="alt">Remettre le seuil du micro au minimum</button></div>
+      <p class="hint">Écouteurs Bluetooth : si le son devient « qualité téléphone » quand tu autorises le micro, le téléphone utilise le micro des écouteurs. Choisis le micro du téléphone dans la liste « Micro », puis réautorise le micro.</p>
+      <p class="hint">Change l'annulation d'écho, puis réautorise le micro pour comparer. Le guide mélodie joue l'air : utile pour apprendre, mais il fausse la mesure (le haut-parleur « chante »).</p>
+    </fieldset>
+  </section>
+
+  <div id="log">Commence par autoriser le micro.</div>
+</main>
+<nav id="tabs">
+  <button data-t="play">🎤<span>Jouer</span></button>
+  <button data-t="songs">🎵<span>Chansons</span></button>
+  <button data-t="fix">✏️<span>Retouche</span></button>
+  <button data-t="set">⚙️<span>Réglages</span></button>
+</nav>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const NAMES = ['Do','Do#','Ré','Ré#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
+const BPM = 90, BEAT = 60 / BPM, COUNT_IN = 4;
+const mf = m => 440 * 2 ** ((m - 69) / 12);
+
+// Au clair de la lune (domaine public) : [note MIDI, durée en temps, syllabe, ligne]
+// « ~ » en fin de syllabe = le mot continue (affiché sans espace)
+const L1 = ['Au','clair','de','la','lu~','ne,','mon','a~','mi','Pier~','rot,'];
+const L2 = ['Prê~','te~','-moi','ta','plu~','me','pour','é~','crire','un','mot.'];
+const L3 = ['Ma','chan~','del~','le est','mor~','te,','je',"n'ai",'plus','de','feu,'];
+const L4 = ['Ou~','vre~','-moi','ta','por~','te','pour',"l'a~",'mour','de','Dieu.'];
+// Dernière note de chaque phrase : 3 temps + 1 temps de silence pour respirer
+const A = [[60,1],[60,1],[60,1],[62,1],[64,2],[62,2],[60,1],[64,1],[62,1],[62,1],[60,3],[null,1]];
+const B = [[62,1],[62,1],[62,1],[62,1],[57,2],[57,2],[62,1],[60,1],[59,1],[57,1],[55,3],[null,1]];
+const MEL = [[A, L1], [A, L2], [B, L3], [A, L4]].flatMap(([air, L], k) => air.map((a, i) => [...a, L[i] || '', k]));
+const C = [48,55,60,64], G = [43,55,59,62], Am = [45,57,60,64];
+const CHORDS = [C, G, G, C, C, G, G, C, G, Am, G, G, C, G, G, C];
+let notes = [], beat = COUNT_IN;
+for (const [m, b, syl, line] of MEL) { notes.push({m, s: beat * BEAT, d: b * BEAT, b, syl, line}); beat += b; }
+let END = beat * BEAT;
+let sung = notes.filter(n => n.m !== null);
+const DEMO = {kind: 'demo', title: 'Au clair de la lune', notes, end: END, lo: 55, hi: 69};
+let song = DEMO, songs = [DEMO];
+const LEAD = 2; // secondes avant le début du morceau importé
+function useSong(sg) {
+  const changed = sg !== song;
+  song = sg; notes = sg.notes; END = sg.end; sung = notes.filter(n => n.m !== null);
+  $('#song').value = String(songs.indexOf(sg));
+  $('#editor').hidden = sg.kind !== 'file';
+  $('#fix').hidden = sg.kind !== 'file'; $('#fixNone').hidden = sg.kind === 'file';
+  if (document.body.dataset.tab === 'fix') { if (sg.kind === 'file') setTimeout(fxOpen); else if (mode === 'fix') stop(); }
+  if (sg.kind === 'file' && changed) { $('#lyr').value = sg.pack.lyrics || ''; ed = null; }
+  log(`Chanson : ${sg.title}${sg.kind === 'file' ? ` (${sung.length} notes)` : ''}. ${an ? 'Appuie sur Jouer.' : 'Autorise le micro pour commencer.'}`);
+}
+async function loadPack(text, save = true) {
+  const pk = JSON.parse(text);
+  if (pk.format !== 'chante-juste-song') throw new Error("ce n'est pas un paquet chanson");
+  const dec = async uri => { const b = await (await fetch(uri)).arrayBuffer(); return new OfflineAudioContext(2, 44100, 44100).decodeAudioData(b); };
+  const [inst, voice] = await Promise.all([dec(pk.inst), pk.voice ? dec(pk.voice) : null]);
+  const sg = {kind: 'file', title: pk.title, pack: pk, end: LEAD + inst.duration, inst, voice};
+  applyNotes(sg, pk.notes || []);
+  songs = songs.filter(x => x.title !== sg.title); songs.push(sg);
+  $('#song').innerHTML = songs.map((x, i) => `<option value="${i}"></option>`).join('');
+  [...$('#song').options].forEach((o, i) => { o.textContent = songs[i].title; });
+  useSong(sg);
+  if (save) savePack(pk);
+}
+function applyNotes(sg, raw) {
+  sg.notes = raw.map(n => ({m: n.m, s: n.s + LEAD, d: n.d, b: n.d / BEAT, syl: n.syl || '', line: n.line, gold: !!n.gold, rap: !!n.rap, cont: !!n.cont, doubt: !!n.doubt}));
+  if (!sg.notes.some(n => n.m !== null)) sg.notes.push({m: 55, s: LEAD + 1, d: 0.5, b: 1, syl: '', line: 0});
+  const ms = sg.notes.filter(n => n.m !== null).map(n => n.m);
+  sg.lo = Math.min(...ms) - 2; sg.hi = Math.max(...ms) + 2;
+}
+// Mémoire du téléphone (IndexedDB) : les paquets importés restent disponibles
+const idb = () => new Promise((res, rej) => { const r = indexedDB.open('chante-juste', 1); r.onupgradeneeded = () => r.result.createObjectStore('packs', {keyPath: 'title'}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function savePack(pk) {
+  try { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction('packs', 'readwrite'); tx.objectStore('packs').put({title: pk.title, text: JSON.stringify(pk)}); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+  catch (e) { log("Impossible de mémoriser le paquet sur ce téléphone : il faudra le réimporter. (" + e.message + ')'); }
+}
+async function restorePacks() {
+  try {
+    const db = await idb();
+    const all = await new Promise((res, rej) => { const r = db.transaction('packs').objectStore('packs').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    for (const x of all) await loadPack(x.text, false);
+  } catch (e) {}
+}
+// Démarre un son à l'instant « when » ; s'il est déjà passé, on démarre tout de suite, au bon endroit du son
+function startBuf(b, when, dest) {
+  const src = ctx.createBufferSource(), now = ctx.currentTime; src.buffer = b; src.connect(dest || outGain());
+  if (when >= now) src.start(when); else if (now - when < b.duration) src.start(now, now - when);
+  nodes.push(src); return src;
+}
+function playSong(start, voiceVol) {
+  startBuf(song.inst, start + LEAD);
+  if (!song.voice && voiceVol > 0) melody(sung, start, null, 0.12 * Math.min(1, voiceVol * 2), 'sine');
+  if (song.voice && voiceVol > 0) {
+    const g = ctx.createGain(); g.gain.value = voiceVol; g.connect(outGain());
+    startBuf(song.voice, start + LEAD, g);
+  }
+}
+
+let ctx, stream, an, buf, dec, out, nodes = [], mode = null, t0 = 0, gate = 0.002, micPeak = 0, micT = 0;
+let cal = null, game = null, trace = [], fileBuf = null, recNode = null, last = null, replayEnd = 0;
+
+// ---------- Détection de hauteur (YIN) ----------
+function yin(b, sr) {
+  const N = b.length, W = N >> 1;
+  let rms = 0; for (let i = 0; i < N; i++) rms += b[i] * b[i]; rms = Math.sqrt(rms / N);
+  const minLag = Math.floor(sr / 1100), maxLag = Math.min(W - 2, Math.floor(sr / 50));
+  const d = new Float32Array(maxLag + 2);
+  for (let t = 1; t <= maxLag + 1; t++) { let s = 0; for (let i = 0; i < W; i++) { const x = b[i] - b[i + t]; s += x * x; } d[t] = s; }
+  let run = 0; d[0] = 1;
+  for (let t = 1; t <= maxLag + 1; t++) { run += d[t]; d[t] = run ? d[t] * t / run : 1; }
+  let tau = -1;
+  for (let t = minLag; t <= maxLag; t++) if (d[t] < 0.25) { while (t < maxLag && d[t + 1] < d[t]) t++; tau = t; break; }
+  if (tau < 1) { // pas de note nette : on renvoie quand même la meilleure piste, avec sa faible confiance (pour le diagnostic)
+    let best = minLag; for (let t = minLag; t <= maxLag; t++) if (d[t] < d[best]) best = t;
+    return {rms, f: sr / best, conf: Math.max(0, 1 - d[best])};
+  }
+  const a = d[tau - 1], c = d[tau], e = d[tau + 1], den = a + e - 2 * c;
+  const lag = den ? tau + (a - e) / (2 * den) : tau;
+  return {rms, f: sr / lag, conf: 1 - c};
+}
+const toMidi = f => 69 + 12 * Math.log2(f / 440);
+const fold = (m, target) => ((m - target) % 12 + 18) % 12 - 6; // écart en demi-tons, octave ignorée
+const lvl = r => Math.max(0, Math.min(1, (20 * Math.log10(r + 1e-9) + 60) / 60));
+
+// ---------- Audio ----------
+function outGain() { if (!out) { out = ctx.createGain(); out.connect(ctx.destination); } out.gain.value = $('#vol').value / 100; return out; }
+function tone(f, t, d, type, v, dest) {
+  const now = ctx.currentTime;
+  if (t + d <= now) return;
+  if (t < now) { d -= now - t; t = now; }
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.02);
+  g.gain.setValueAtTime(v, t + Math.max(0.03, d - 0.08)); g.gain.linearRampToValueAtTime(0, t + d);
+  o.connect(g); g.connect(dest || outGain()); o.start(t); o.stop(t + d + 0.02); nodes.push(o);
+}
+// Mélodie jouée d'un trait : les notes qui se suivent sans silence partagent le même son (pas de « tic »)
+function melody(list, base, dest, v, type) {
+  const now = ctx.currentTime, ns = list.filter(n => n.m !== null && !n.rap).sort((p, q) => p.s - q.s);
+  const groups = [];
+  for (const n of ns) { const gr = groups[groups.length - 1], e = gr && gr[gr.length - 1]; if (e && n.s - (e.s + e.d) < 0.04) gr.push(n); else groups.push([n]); }
+  for (const gr of groups) {
+    let t = base + gr[0].s; const end = base + gr[gr.length - 1].s + gr[gr.length - 1].d;
+    if (end <= now) continue;
+    const start = Math.max(t, now), o = ctx.createOscillator(), gn = ctx.createGain();
+    o.type = type || 'triangle';
+    const first = gr.filter(n => base + n.s <= start).pop() || gr[0];
+    o.frequency.setValueAtTime(mf(first.m), start);
+    for (const n of gr) { const tn = base + n.s; if (tn > start) o.frequency.setTargetAtTime(mf(n.m), tn, 0.012); }
+    gn.gain.setValueAtTime(0, start); gn.gain.linearRampToValueAtTime(v, start + 0.025);
+    gn.gain.setValueAtTime(v, Math.max(start + 0.03, end - 0.06)); gn.gain.linearRampToValueAtTime(0, end);
+    o.connect(gn); gn.connect(dest || outGain()); o.start(start); o.stop(end + 0.02); nodes.push(o);
+  }
+}
+// Clic sans note (bruit filtré) : le détecteur ne peut pas le prendre pour une voix
+let noiseBuf = null;
+function tick(t, v) {
+  if (t < ctx.currentTime) return;
+  if (!noiseBuf || noiseBuf.sampleRate !== ctx.sampleRate) {
+    noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.08), ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 5000;
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  s.connect(f); f.connect(g); g.connect(outGain()); s.start(t); s.stop(t + 0.07); nodes.push(s);
+}
+function backing(start, forceGuide) {
+  for (let i = 0; i < COUNT_IN + CHORDS.length * 4; i++) tick(start + i * BEAT, i < COUNT_IN ? 0.6 : (i % 4 ? 0.12 : 0.25));
+  CHORDS.forEach((ch, k) => {
+    const t = start + (COUNT_IN + k * 4) * BEAT, bar = 4 * BEAT, bass = mf(ch[0] - 12); // basse une octave sous les voix
+    tone(bass, t, bar / 2, 'sine', 0.15); tone(bass, t + bar / 2, bar / 2, 'sine', 0.15);
+    ch.slice(1).forEach(m => tone(mf(m), t, bar, 'triangle', 0.06));
+  });
+  if (forceGuide || $('#guide').checked) sung.forEach(n => tone(mf(n.m), start + n.s, n.d, 'sine', 0.14));
+}
+function playFile(start) {
+  const s = ctx.createBufferSource(); s.buffer = fileBuf; s.connect(outGain()); s.start(start); nodes.push(s);
+}
+function stopAudio() { nodes.forEach(n => { try { n.stop(); } catch (e) {} }); nodes = []; }
+
+async function openMic() {
+  try {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    const want = $('#mic').value;
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: $('#aec').checked, noiseSuppression: false, autoGainControl: false, ...(want ? {deviceId: {exact: want}} : {})}});
+    // Liste des micros (les noms ne sont visibles qu'après l'autorisation)
+    try {
+      const used = stream.getAudioTracks()[0].getSettings().deviceId;
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+      const sel = $('#mic'); sel.innerHTML = '';
+      devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'Micro ' + (i + 1); sel.appendChild(o); });
+      sel.value = want || used || (devs[0] && devs[0].deviceId) || '';
+    } catch (e) {}
+    // Contexte audio recréé APRÈS le micro : évite un micro muet sur certains iPhone
+    if (ctx) { stopAudio(); try { await ctx.close(); } catch (e) {} }
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); out = null;
+    await ctx.resume();
+    micPeak = 0; micT = performance.now();
+    const src = ctx.createMediaStreamSource(stream);
+    // Enregistrement de la voix (pour la réécoute) : morceaux de 4096 échantillons, gardés à mi-fréquence
+    recNode = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0; src.connect(recNode); recNode.connect(mute); mute.connect(ctx.destination);
+    recNode.onaudioprocess = e => {
+      if (mode !== 'game' || !game || game.range) return;
+      const x = e.inputBuffer.getChannelData(0), h = new Float32Array(x.length >> 1);
+      for (let i = 0; i < h.length; i++) h[i] = (x[2 * i] + x[2 * i + 1]) / 2;
+      game.rec.push({t: ctx.currentTime - x.length / ctx.sampleRate, d: h});
+    };
+    // Filtre passe-haut : coupe la basse qui fuit du haut-parleur, garde la voix
+    // Passe-haut doux à 40 Hz : laisse passer les voix très graves (jusqu'à ~56 Hz ; en dessous, on évite le ronflement du courant à 50 Hz)
+    const hp = ctx.createBiquadFilter(), hp2 = ctx.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 40;
+    // Fenêtre de 4096 échantillons (~85 ms) pour les voix graves, analysée à mi-fréquence pour garder le calcul léger
+    an = ctx.createAnalyser(); an.fftSize = 4096; src.connect(hp); hp.connect(hp2); hp2.connect(an);
+    buf = new Float32Array(an.fftSize); dec = new Float32Array(an.fftSize / 2);
+    let saved = null; try { saved = localStorage.getItem('lat-' + $('#mode').value); } catch (e) {}
+    const est = saved !== null ? +saved : Math.round(((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000 + 60);
+    $('#lat').value = Math.min(600, est); $('#lato').value = $('#lat').value;
+    $('#bCal').disabled = $('#bPlay').disabled = $('#bListen').disabled = false;
+    log(`Micro OK (${$('#mic').selectedOptions[0]?.textContent || 'par défaut'}, annulation d'écho : ${$('#aec').checked ? 'oui' : 'non'}).
+Chante « aaa » : la barre verte doit bouger, des points blancs défilent et la note s'affiche à gauche.
+Ensuite : ${$('#mode').value === 'ear' ? '2. Calibrer la latence (indispensable en Bluetooth).' : '2. Test de silence.'}`);
+  } catch (e) { log("Impossible d'ouvrir le micro : " + e.message + "\nLa page doit être ouverte en https, dans le navigateur."); }
+}
+
+// ---------- Modes ----------
+// Calibrage à la voix : on chante « la » sur chaque clic. On mesure ainsi le retard TOTAL
+// (son dans les écouteurs + micro + analyse + temps de pose de la voix), exactement comme en partie.
+const TAP_N = 16, TAP_BEAT = 0.8;
+let taps = [], wasVoiced = false, lastOn = 0;
+function finishTap() {
+  const offs = taps.map(t => { const i = Math.round((t - t0) / TAP_BEAT); return i >= 4 && i < TAP_N ? t - (t0 + i * TAP_BEAT) : null; })
+    .filter(o => o !== null && o > -0.2 && o < 0.6).sort((a, b) => a - b);
+  if (offs.length < 6) return stop(`Seulement ${offs.length} « la » détectés. Recommence : un « la » court et net sur chaque clic, en t'arrêtant entre deux.`);
+  const med = offs[offs.length >> 1], lat = Math.max(0, Math.min(600, Math.round(med * 1000)));
+  $('#lat').value = lat; $('#lato').value = lat;
+  try { localStorage.setItem('lat-' + $('#mode').value, lat); } catch (e) {}
+  stop(`Calibrage terminé (${offs.length} « la » mesurés).
+Ta voix est captée ${Math.round(med * 1000)} ms après le clic : décalage réglé à ${lat} ms.
+Si ton chant paraît toujours jugé en retard ou en avance, ajuste « Décalage micro » à la main.`);
+}
+
+function start(m, range) {
+  ctx.resume();
+  stopAudio(); trace = []; mode = m; t0 = ctx.currentTime + 0.3;
+  ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = true);
+  if (m === 'tap') {
+    t0 = ctx.currentTime + 0.8; taps = [];
+    for (let i = 0; i < TAP_N; i++) tick(t0 + i * TAP_BEAT, 0.8);
+    $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+    return log("Chante un « la » court sur chaque clic, bien en rythme, pendant 16 clics. Arrête-toi entre deux « la ». Les 4 premiers clics servent d'échauffement.");
+  }
+  if (m === 'listen') {
+    if (song.kind === 'file' && song.voice && $('#verif').checked) {
+      // vérification : voix originale à gauche, partition au synthé à droite
+      const L = ctx.createStereoPanner(), R = ctx.createStereoPanner(), gv = ctx.createGain();
+      L.pan.value = -1; R.pan.value = 1; gv.gain.value = 0.9; gv.connect(L); L.connect(outGain()); R.connect(outGain());
+      startBuf(song.voice, t0 + LEAD, gv);
+      melody(sung, t0, R, 0.22);
+      $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+      return log("Vérification au casque : la voix originale à gauche, la partition au synthé à droite. Quand c'est juste, les deux se fondent.");
+    }
+    if (song.kind === 'file') playSong(t0, 1); else backing(t0, true);
+    $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+    return log("Écoute l'air et suis les paroles. Tu peux déjà chanter avec, sans score.");
+  }
+  $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+  if (m === 'cal') {
+    cal = {rms: [], conf: 0, match: 0, n: 0, dur: 8};
+    if ($('#calsrc').value === 'file') { if (!fileBuf) { mode = null; resetBtns(); return log('Choisis d\'abord un fichier audio.'); } playFile(t0); }
+    else backing(t0);
+    log('Test de silence : ne chante pas pendant 8 secondes…');
+  } else {
+    game = {score: 0, combo: 0, best: 0, mult: 1, res: [], rec: [], voice: [], range: range || null};
+    if (range) {
+      t0 = ctx.currentTime + 0.3 - range.from;
+      notes.forEach(n => { const inR = n.s >= range.from && n.s < range.to; Object.assign(n, {fr: 0, hit: 0, first: null, done: !inR}, inR ? {ok: null, ratio: null} : {}); });
+      upHud('–');
+      if (song.kind === 'file') playSong(t0, $('#guide').checked ? 0.35 : 0); else backing(t0);
+      return log(`Phrase à retravailler : « ${range.text} ». Elle arrive dans une seconde…`);
+    }
+    notes.forEach(n => Object.assign(n, {fr: 0, hit: 0, first: null, done: false, ok: null, ratio: null}));
+    upHud('–');
+    if (song.kind === 'file') { playSong(t0, $('#guide').checked ? 0.35 : 0); log(`C'est parti ! Le chant commence dans ${Math.round(sung[0].s)} s.`); }
+    else { backing(t0); log('C\'est parti ! 4 temps de décompte, puis chante.'); }
+  }
+}
+function resetBtns() {
+  trace = []; $('#bStop').disabled = true; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = !an;
+  const can = !!(last && last.song === song); $('#after').hidden = !can;
+  ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = !can);
+  ['#bEd', '#bEdCont', '#bEdBack', '#bEdSave', '#bExport'].forEach(b => $(b).disabled = false);
+}
+function stop(msg) {
+  if (mode === 'fix' || mode === 'fixplay') { $('#stage').classList.remove('edit'); $('#fxClose').disabled = true; $('main').classList.remove('fixing'); }
+  if (mode === 'edit') { if (open) edClose(songT() - tapLat()); $('#stage').classList.remove('edit'); document.body.classList.remove('editing'); msg = msg && ed ? `${msg} ${ed.taps.length}/${ed.syl.length} syllabes placées.` : msg; }
+  stopAudio(); mode = null; resetBtns(); if (msg) log(msg);
+}
+
+function finishCal() {
+  const r = cal.rms.sort((a, b) => a - b), p95 = r[Math.floor(r.length * 0.95)] || 0;
+  gate = Math.max(0.002, p95 * 2);
+  const pre = cal.n ? Math.round(100 * cal.conf / cal.n) : 0, mt = cal.n ? Math.round(100 * cal.match / cal.n) : 0;
+  stop(`Test de silence terminé.
+• Fuite de la musique dans le micro : ${Math.round(20 * Math.log10(p95 + 1e-9))} dB
+• Le détecteur « entendait une note » sur ${pre} % des instants
+• Dont « la bonne note du jeu » : ${mt} %  (c'est le risque de points gratuits)
+• Seuil voix réglé à ${Math.round(20 * Math.log10(gate))} dB : en dessous, rien n'est compté.
+Tu peux jouer.`);
+}
+
+function judgeNote(n) {
+  n.done = true;
+  const ratio = n.fr ? n.hit / n.fr : 0;
+  n.ratio = ratio;
+  if (ratio >= 0.5) {
+    const dt = n.first - n.s;
+    let [bonus, word] = dt < 0.1 ? [1.2, 'Parfait'] : dt < 0.18 ? [1, 'Bien'] : dt < 0.28 ? [0.8, 'OK'] : [0.6, 'En retard'];
+    game.combo++; game.best = Math.max(game.best, game.combo);
+    game.mult = Math.min(4, 1 + Math.floor(game.combo / 4));
+    game.score += Math.round(100 * n.b * ratio * bonus * game.mult * (n.gold ? 2 : 1));
+    if (n.gold) word = '★ ' + word;
+    n.ok = true; upHud(word);
+  } else { game.combo = 0; game.mult = 1; n.ok = false; upHud('Raté'); }
+  game.res.push(ratio);
+}
+function maxScore() { let s = 0, c = 0; for (const n of sung) { c++; s += Math.round(100 * n.b * 1.2 * Math.min(4, 1 + Math.floor(c / 4)) * (n.gold ? 2 : 1)); } return s; }
+function lineText(L) {
+  const arr = notes.filter(n => n.line === L && n.syl && !n.cont);
+  return arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + n.syl.replace('~', '')).join('') || '♪';
+}
+function buildRec() {
+  const sr = ctx.sampleRate / 2, lat = $('#lat').value / 1000, len = Math.ceil((END + 1) * sr);
+  const b = ctx.createBuffer(1, len, sr), d = b.getChannelData(0);
+  for (const c of game.rec) {
+    const i0 = Math.round((c.t - t0 - lat) * sr);
+    for (let i = 0; i < c.d.length; i++) { const k = i0 + i; if (k >= 0 && k < len) d[k] = c.d[i]; }
+  }
+  let mx = 0; for (let i = 0; i < len; i += 5) mx = Math.max(mx, Math.abs(d[i]));
+  const gn = mx > 0 ? Math.min(8, 0.8 / mx) : 1; for (let i = 0; i < len; i++) d[i] *= gn; // volume remis à niveau
+  return b;
+}
+function worstLine() {
+  const byLine = {};
+  sung.forEach(n => { if (n.ratio !== null && n.ratio !== undefined) (byLine[n.line] = byLine[n.line] || []).push(n); });
+  let w = null;
+  for (const [L, ns] of Object.entries(byLine)) {
+    if (ns.length < 2) continue;
+    const r = ns.reduce((a, n) => a + n.ratio, 0) / ns.length;
+    if (!w || r < w.ratio) w = {line: +L, ratio: r, from: Math.max(0, ns[0].s - 1.2), to: ns.at(-1).s + ns.at(-1).d + 0.6};
+  }
+  if (w) w.text = lineText(w.line);
+  return w;
+}
+function finishGame() {
+  if (game.range) {
+    const r = game.res.length ? game.res.reduce((a, b) => a + b, 0) / game.res.length : 0, w = last.worst;
+    w.best = Math.max(w.best || 0, r);
+    return stop(`Phrase « ${w.text} » : ${Math.round(r * 100)} % juste (au départ : ${Math.round(w.ratio * 100)} %, ton record : ${Math.round(w.best * 100)} %).
+${r >= 0.8 ? 'Bien joué ! Tu peux relancer la chanson entière.' : 'Encore une fois ? « Rechanter la phrase ratée ».'}`);
+  }
+  last = {song, rec: buildRec(), voice: game.voice, worst: worstLine()};
+  const pct = game.score / maxScore(), stars = [0.3, 0.45, 0.6, 0.75, 0.9].filter(x => pct >= x).length;
+  const avg = game.res.reduce((a, b) => a + b, 0) / game.res.length, ok = sung.filter(n => n.ok).length;
+  stop(`Fin ! ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}
+Score ${game.score} (${Math.round(pct * 100)} % du max)
+Notes réussies ${ok}/${sung.length} · Justesse moyenne ${Math.round(avg * 100)} % · Meilleur combo ${game.best}${last.worst ? `
+À retravailler : « ${last.worst.text} » (${Math.round(last.worst.ratio * 100)} % juste).` : ''}
+Réécoute ta partie ou rechante la phrase ratée avec les boutons ci-dessus.`);
+}
+// ---------- Réécoute ----------
+function replay(from, to) {
+  if (!last || last.song !== song) return log('Joue d\'abord une partie de cette chanson.');
+  ctx.resume(); stopAudio(); trace = []; mode = 'replay';
+  t0 = ctx.currentTime + 0.25 - from; replayEnd = to;
+  if (song.kind === 'file') playSong(t0, 0); else backing(t0, false);
+  const vg = ctx.createGain(); vg.gain.value = 1.2; vg.connect(ctx.destination);
+  startBuf(last.rec, t0, vg);
+  $('#bStop').disabled = false; $('#bPlay').disabled = $('#bCal').disabled = $('#bListen').disabled = true;
+  ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = true);
+  log('Réécoute : ta voix (points blancs) sur la partition. Barres vertes = justes, rouges = ratées.');
+}
+function upHud(j) { $('#score').textContent = game.score; $('#combo').textContent = game.combo; $('#mult').textContent = '×' + game.mult; $('#judge').textContent = j; }
+
+// ---------- Boucle ----------
+const cv = $('#cv'), g = cv.getContext('2d');
+function frame() {
+  requestAnimationFrame(frame);
+  let st = null, voice = null, hear = null;
+  if (an) {
+    an.getFloatTimeDomainData(buf);
+    for (let i = 0; i < dec.length; i++) dec[i] = (buf[2 * i] + buf[2 * i + 1]) / 2;
+    const r = yin(dec, ctx.sampleRate / 2), pitched = r.f > 56 && r.f < 1100 && r.conf > 0.75, voiced = pitched && r.rms > gate;
+    $('#lvl').style.width = lvl(r.rms) * 100 + '%'; $('#gatem').style.left = lvl(gate) * 100 + '%';
+    if (voiced) { const mm = Math.round(toMidi(r.f)); $('#lnote').textContent = `${NAMES[mm % 12]}${Math.floor(mm / 12) - 1} · ${Math.round(r.f)} Hz`; }
+    else $('#lnote').innerHTML = r.rms > 0.0005 ? `<span style="color:var(--mute);font-weight:400">~${Math.round(r.f)} Hz ${Math.round(r.conf * 100)}%${r.rms <= gate ? ' faible' : ''}</span>` : '–';
+    $('#lconf').textContent = Math.round(20 * Math.log10(r.rms + 1e-9)) + ' / seuil ' + Math.round(20 * Math.log10(gate)) + ' dB';
+    micPeak = Math.max(micPeak, r.rms);
+    if (micT && performance.now() - micT > 3000) {
+      micT = 0;
+      if (micPeak < 1e-5) log("Le micro ne renvoie aucun son. Réessaie « 1. Autoriser le micro », ou ferme l'onglet et rouvre la page.");
+    }
+    const live = mode === 'game' || mode === 'listen';
+    st = mode === 'replay' ? ctx.currentTime - t0 : live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
+    // Ce que l'oreille entend maintenant : le défilement suit le son, pas le micro (le micro a son propre retard).
+    hear = live || mode === 'cal' ? ctx.currentTime - t0 - Math.min($('#lat').value / 1000, ctx.outputLatency || ctx.baseLatency || 0) : st;
+    const cur = live || mode === 'cal' ? notes.find(n => n.m !== null && st >= n.s && st < n.s + n.d) : null;
+    {
+      if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
+      if (mode !== 'replay') { trace.push({t: st, m: voice}); while (trace.length && trace[0].t < st - 3) trace.shift(); }
+      if (mode === 'replay') { lyrics(st); if (st > replayEnd) stop('Fin de la réécoute.'); }
+      if (mode === 'tap' && voiced && !wasVoiced && ctx.currentTime - lastOn > 0.35) { taps.push(ctx.currentTime); lastOn = ctx.currentTime; }
+      wasVoiced = voiced;
+      if (mode === 'listen') { lyrics(hear); if (st > END + 0.2) stop("Fin de l'écoute. À toi : appuie sur 3. Jouer."); }
+    }
+    if (mode === 'tap' && ctx.currentTime > t0 + TAP_N * TAP_BEAT + 0.4) finishTap();
+    if (mode) {
+      if (mode === 'cal' && st >= 0) {
+        cal.rms.push(r.rms); cal.n++;
+        if (pitched) { cal.conf++; if (cur && Math.abs(fold(toMidi(r.f), cur.m)) <= 1) cal.match++; }
+        if (st > cal.dur) finishCal();
+      }
+      if (mode === 'game') {
+        if (st >= 0 && !game.range) game.voice.push({t: st, m: voice});
+        if (cur && !cur.done) { cur.fr++; if (voice !== null && (cur.rap || cur.d < 0.15 || Math.abs(voice - cur.m) <= +$('#diff').value)) { cur.hit++; if (cur.first === null) cur.first = st; } }
+        notes.forEach(n => { if (n.m !== null && !n.done && st >= n.s + n.d) judgeNote(n); });
+        lyrics(hear);
+        if (st > (game.range ? game.range.to : END + 0.2)) finishGame();
+      }
+    }
+  }
+  if (mode === 'edit') { edTick(); drawEdit(); } else if (mode === 'fix' || mode === 'fixplay') fxDraw(); else draw(hear);
+}
+function lyrics(st) {
+  // entre deux notes (respiration, pont), on affiche la phrase qui arrive, pas le début de la chanson
+  const cur = notes.find(n => st >= n.s && st < n.s + n.d) || notes.find(n => n.s > st) || notes[notes.length - 1], line = cur.line;
+  const join = (arr, wrap) => arr.map((n, i) => (i && !arr[i - 1].syl.endsWith('~') ? ' ' : '') + wrap(n, esc(n.syl.replace('~', '')))).join('');
+  const lab = n => n.cont ? '' : n.syl || (n.m !== null ? '♪' : '');
+  const pick = L => notes.filter(n => n.line === L && lab(n)).map(n => Object.assign(Object.create(n), {syl: lab(n)}));
+  const words = join(pick(line), (n, s) => `<span class="${st >= n.s + n.d ? 'past' : st >= n.s ? 'on' : ''}">${s}</span>`);
+  const next = join(pick(line + 1), (n, s) => s);
+  const first = sung[0].s, intro = song.kind === 'file' && st < first - 1;
+  $('#lyric').innerHTML = (st < 0 && song.kind !== 'file' ? `<span class="on">${Math.ceil(-st / BEAT)}</span>` : intro ? `<span class="past">Intro… ${Math.ceil(first - st)}</span>` : words)
+    + `<small>${intro ? join(pick(sung[0].line), (n, s) => s) : next || '&nbsp;'}</small>`;
+}
+function draw(st) {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const lo = song.lo, hi = song.hi, y = m => H - 16 - (m - lo) / (hi - lo) * (H - 32), px = W / 4, head = W * 0.25;
+  const showNotes = mode === 'game' || mode === 'listen' || mode === 'replay', t = st === null ? 0 : st, x = s => head + (s - t) * px;
+  g.strokeStyle = '#2c2442'; g.lineWidth = 1;
+  for (let m = lo; m <= hi; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) { g.beginPath(); g.moveTo(0, y(m)); g.lineTo(W, y(m)); g.stroke(); }
+  if (showNotes) for (const n of sung) {
+    const x0 = x(n.s), x1 = x(n.s + n.d); if (x1 < 0 || x0 > W) continue;
+    g.fillStyle = n.ok === true ? '#3ee08f' : n.ok === false ? '#ff5d73' : (t >= n.s && t < n.s + n.d ? '#ffc94a' : n.gold ? '#d9a514' : n.rap ? '#3a8fd9' : '#5b4b8a');
+    g.beginPath(); g.roundRect(x0 + 1, y(n.m) - 7, x1 - x0 - 2, 14, 7); g.fill();
+  }
+  g.strokeStyle = '#f3eefc'; g.globalAlpha = .5; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = '#ffffff';
+  for (const p of (mode === 'replay' ? last.voice : trace)) if (p.m !== null && x(p.t) > -6 && x(p.t) < W + 6) { g.beginPath(); g.arc(x(p.t), y(Math.max(lo - 1, Math.min(hi + 1, p.m))), 3, 0, 7); g.fill(); }
+  if (mode === 'tap') {
+    const i = Math.round((ctx.currentTime - t0) / TAP_BEAT), ph = ((ctx.currentTime - t0) / TAP_BEAT) % 1;
+    g.fillStyle = '#7b5cff'; g.globalAlpha = ph >= 0 && ph < 0.15 ? 0.5 : 0.15; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
+    g.fillStyle = '#f3eefc'; g.font = '600 20px system-ui'; g.textAlign = 'center';
+    g.fillText(i < 4 ? 'Écoute le rythme…' : 'Chante « la » sur chaque clic', W / 2, H / 2 - 6);
+    g.font = '14px system-ui'; g.fillText(`${taps.length} « la » · clic ${Math.max(0, Math.min(TAP_N, i + 1))}/${TAP_N}`, W / 2, H / 2 + 20);
+  }
+  if (!mode) { g.fillStyle = '#a79cc0'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(an ? 'Chante « aaa » : ta voix = points blancs' : 'Autorise le micro pour commencer', W / 2, 22); }
+}
+
+// ---------- Interface ----------
+function log(s) { $('#log').textContent = s; }
+$('#bMic').onclick = openMic;
+$('#aec').onchange = () => { if (an) log("Réglage changé : réautorise le micro pour l'appliquer, puis refais le test de silence."); };
+$('#bCal').onclick = () => start($('#mode').value === 'ear' ? 'tap' : 'cal');
+$('#mode').onchange = e => {
+  const ear = e.target.value === 'ear';
+  $('#aec').checked = !ear; $('#bCal').textContent = ear ? '2. Calibrer la latence' : '2. Test de silence';
+  $('#vol').value = $('#volo').value = ear ? 60 : 40; if (out) out.gain.value = $('#vol').value / 100;
+  log(ear ? "Mode écouteurs : branche ou connecte tes écouteurs, puis réautorise le micro." : "Mode haut-parleur : réautorise le micro, puis fais le test de silence.");
+};
+$('#mic').onchange = () => { if (an) log('Micro changé : réautorise le micro pour l\'appliquer.'); };
+$('#bPlay').onclick = () => start('game');
+$('#bListen').onclick = () => start('listen');
+$('#bReplay').onclick = () => replay(0, END + 0.3);
+$('#bReplayW').onclick = () => { const w = last && last.worst; if (w) replay(w.from, w.to); else log('Pas de phrase à retravailler.'); };
+$('#bWorst').onclick = () => { const w = last && last.worst; if (w) start('game', w); else log('Pas de phrase à retravailler.'); };
+$('#bGate').onclick = () => { gate = 0.002; log('Seuil remis au minimum (−54 dB).'); };
+$('#bStop').onclick = () => stop('Arrêté.');
+$('#vol').oninput = e => { $('#volo').value = e.target.value; if (out) out.gain.value = e.target.value / 100; };
+$('#lat').oninput = e => { $('#lato').value = e.target.value; };
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); fileBuf = await ctx.decodeAudioData(await f.arrayBuffer()); $('#calsrc').value = 'file'; log('Fichier chargé : ' + f.name); }
+  catch (err) { log('Fichier illisible : ' + err.message); }
+};
+// ---------- Éditeur « tape en rythme » ----------
+const esc = x => String(x).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let ed = null, edFrom = 0, open = null;
+const songT = () => edFrom + (ctx.currentTime - t0);
+const tapLat = () => +$('#edlat').value / 1000;
+function parseLyrics(txt) {
+  const outS = [];
+  txt.split('\n').map(l => l.trim()).filter(Boolean).forEach((l, line) =>
+    l.split(/\s+/).forEach(w => { const p = w.split('-').filter(Boolean); p.forEach((x, k) => outS.push({text: x + (k < p.length - 1 ? '~' : ''), line})); }));
+  return outS;
+}
+function envOf(sg) { // énergie de la voix originale, 50 valeurs par seconde, pour aider à viser
+  if (sg.env || !sg.voice) return sg.env;
+  const ch = sg.voice.getChannelData(0), hop = Math.round(sg.voice.sampleRate / 50), e = new Float32Array(Math.ceil(ch.length / hop));
+  for (let k = 0; k < e.length; k++) { let a = 0; for (let i = k * hop; i < Math.min(ch.length, (k + 1) * hop); i += 4) a += ch[i] * ch[i]; e[k] = Math.sqrt(a / (hop / 4)); }
+  let mx = 0; for (const v of e) mx = Math.max(mx, v); for (let k = 0; k < e.length; k++) e[k] /= mx || 1;
+  return sg.env = e;
+}
+function edStart(fresh) {
+  if (song.kind !== 'file') return;
+  if (mode) stop();
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume();
+  if (fresh || !ed) {
+    ed = {syl: parseLyrics($('#lyr').value), taps: []};
+    if (!ed.syl.length) { ed = null; return log("Écris d'abord les paroles dans la zone de texte."); }
+  }
+  if (ed.taps.length >= ed.syl.length) return log('Toutes les syllabes sont placées. Appuie sur « Calculer les notes », ou « Refaire la ligne ».');
+  const last = ed.taps[ed.taps.length - 1];
+  edFrom = last ? Math.max(0, last.e - 3) : 0;
+  stopAudio(); envOf(song); mode = 'edit'; open = null; t0 = ctx.currentTime + 0.4;
+  for (const b of [song.inst, song.voice]) if (b) { const src = ctx.createBufferSource(); src.buffer = b; src.connect(outGain()); src.start(t0, edFrom); nodes.push(src); }
+  ['#bPlay', '#bCal', '#bListen', '#bEd', '#bEdCont', '#bEdBack', '#bEdSave', '#bExport'].forEach(b => $(b).disabled = true);
+  $('#bStop').disabled = false; $('#stage').classList.add('edit'); document.body.classList.add('editing');
+  $('#stage').scrollIntoView({block: 'start', behavior: 'smooth'});
+  log(last ? `Reprise ${Math.round(Math.min(3, last.e))} s avant ta dernière syllabe.` : 'Écoute… appuie sur la zone encadrée à chaque syllabe, relâche à la fin.');
+}
+function edClose(t) {
+  const s0 = open.s, e = t - s0 < 0.08 ? s0 + 0.15 : t;
+  ed.taps.push({s: s0, e}); open = null;
+}
+$('#stage').addEventListener('pointerdown', e => {
+  if (mode !== 'edit') return;
+  e.preventDefault();
+  const t = songT() - tapLat();
+  if (open) edClose(Math.max(open.s + 0.05, t - 0.01));
+  if (ed.taps.length < ed.syl.length) open = {s: t, id: e.pointerId};
+});
+const edUp = e => { if (mode === 'edit' && open && open.id === e.pointerId) edClose(songT() - tapLat()); };
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('#stage').addEventListener(ev, edUp));
+function edTick() {
+  if (song.inst && songT() > song.inst.duration + 0.5) return stop('Fin du morceau.');
+  if (ed.taps.length >= ed.syl.length && !open) return stop('Toutes les syllabes sont placées ! Appuie sur « Calculer les notes ».');
+  const i = ed.taps.length + (open ? 1 : 0), idx = Math.min(i, ed.syl.length - 1), L = ed.syl[idx].line;
+  const withIdx = ed.syl.map((x, k) => ({text: x.text, line: x.line, k}));
+  const show = arr => arr.map((x, j) => (j && !arr[j - 1].text.endsWith('~') ? ' ' : '') + `<span class="${x.k < i ? 'past' : x.k === i ? 'on' : ''}">${esc(x.text.replace('~', ''))}</span>`).join('');
+  const nxt = withIdx.filter(x => x.line === L + 1);
+  $('#lyric').innerHTML = show(withIdx.filter(x => x.line === L)) + `<small>${nxt.length ? nxt.map(x => esc(x.text.replace('~', '')) + (x.text.endsWith('~') ? '' : ' ')).join('') : '&nbsp;'}</small>`;
+}
+function drawEdit() {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const t = songT() - tapLat(), px = W / 4, head = W * 0.25, x = s => head + (s - t) * px, env = song.env;
+  if (env) { // la voix originale, en relief, pour voir où tombent les syllabes
+    g.fillStyle = '#5b4b8a';
+    for (let X = 0; X < W; X += 2) { const k = Math.floor((t + (X - head) / px) * 50); if (k >= 0 && k < env.length) { const h = env[k] * H * 0.45; g.fillRect(X, H - 14 - h, 2, h); } }
+  }
+  g.font = '13px system-ui'; g.textAlign = 'left';
+  const bar = (s0, e0, k, col) => {
+    const x0 = x(s0), x1 = x(e0); if (x1 < 0 || x0 > W) return;
+    g.fillStyle = col; g.beginPath(); g.roundRect(x0, H * 0.3, Math.max(4, x1 - x0), 18, 9); g.fill();
+    const txt = ed.syl[k] ? ed.syl[k].text.replace('~', '') : '';
+    g.fillStyle = '#f3eefc'; g.fillText(txt, x0, H * 0.3 - 6);
+  };
+  ed.taps.forEach((tp, k) => bar(tp.s, tp.e, k, '#3ee08f'));
+  if (open) bar(open.s, t, ed.taps.length, '#ffc94a');
+  g.strokeStyle = '#f3eefc'; g.globalAlpha = .6; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = '#a79cc0'; g.textAlign = 'center'; g.fillText(`${ed.taps.length}/${ed.syl.length} syllabes`, W / 2, 18);
+}
+function edBack() {
+  if (!ed || !ed.taps.length) return log('Rien à refaire.');
+  const i = ed.taps.length, curL = i < ed.syl.length ? ed.syl[i].line : -1, prevL = ed.syl[i - 1].line;
+  const target = curL === prevL ? curL : prevL; // en cours de ligne : on refait cette ligne ; en début de ligne : la précédente
+  ed.taps.length = ed.syl.findIndex(x => x.line === target);
+  log(`Ligne ${target + 1} effacée (${ed.taps.length}/${ed.syl.length} syllabes gardées). Appuie sur Continuer.`);
+}
+async function edSave() {
+  if (!ed || !ed.taps.length) return log("Aucune syllabe placée pour l'instant.");
+  if (!song.voice) return log('Ce paquet ne contient pas la voix originale : impossible de calculer les notes.');
+  $('#bEdSave').disabled = true;
+  const ch = song.voice.getChannelData(0), sr = song.voice.sampleRate, win = new Float32Array(2048);
+  const raw = [];
+  for (let k = 0; k < ed.taps.length; k++) {
+    const tp = ed.taps[k], a = tp.s + 0.03, b = Math.max(a + 0.02, tp.e - 0.02), ms = [];
+    for (let j = 0; j < 8; j++) {
+      const c = Math.floor((a + (b - a) * (j + 0.5) / 8) * sr) - 2048;
+      if (c < 0 || c + 4096 > ch.length) continue;
+      for (let i = 0; i < 2048; i++) win[i] = (ch[c + 2 * i] + ch[c + 2 * i + 1]) / 2;
+      const r = yin(win, sr / 2);
+      if (r.conf > 0.7 && r.rms > 0.003 && r.f > 56 && r.f < 1100) ms.push(toMidi(r.f));
+    }
+    ms.sort((p, q) => p - q);
+    raw.push({s: +tp.s.toFixed(3), d: +(tp.e - tp.s).toFixed(3), m: ms.length ? Math.round(ms[ms.length >> 1]) : null, syl: ed.syl[k].text, line: ed.syl[k].line});
+    if (k % 15 === 0) { log(`Calcul des notes… ${k}/${ed.taps.length}`); await new Promise(r => setTimeout(r)); }
+  }
+  // syllabe sans note nette (souffle, consonne) : on reprend la note voisine
+  raw.forEach((n, k) => { if (n.m === null) { const nb = raw.slice(k + 1).find(x => x.m !== null) || raw.slice(0, k).reverse().find(x => x.m !== null); n.m = nb ? nb.m : 55; } });
+  // chaque phrase dans l'octave principale (le jeu ignore l'octave, c'est seulement pour l'affichage)
+  const med = arr => { const v = arr.slice().sort((p, q) => p - q); return v[v.length >> 1]; };
+  const ctr = med(raw.map(n => n.m));
+  [...new Set(raw.map(n => n.line))].forEach(L => { const ph = raw.filter(n => n.line === L), k = Math.round((ctr - med(ph.map(n => n.m))) / 12); ph.forEach(n => n.m += 12 * k); });
+  song.pack.notes = raw; song.pack.lyrics = $('#lyr').value; song.pack.version = 2;
+  applyNotes(song, raw); useSong(song);
+  await savePack(song.pack);
+  $('#bEdSave').disabled = false;
+  log(`Partition enregistrée : ${raw.length} syllabes${ed.taps.length < ed.syl.length ? ` (sur ${ed.syl.length} : tu peux continuer plus tard)` : ''}. Appuie sur Jouer pour l'essayer.`);
+}
+$('#bEd').onclick = () => { if (!ed || !ed.taps.length || confirmReset()) edStart(true); };
+let resetAsk = 0;
+function confirmReset() { if (Date.now() - resetAsk < 4000) return true; resetAsk = Date.now(); log('Recommencer efface les syllabes déjà placées. Appuie encore sur « Commencer » pour confirmer, ou sur « Continuer ».'); return false; }
+$('#bEdCont').onclick = () => edStart(false);
+$('#bEdStop').onclick = () => { if (mode === 'edit') stop('Arrêté.'); };
+$('#bEdBack').onclick = edBack;
+$('#bEdSave').onclick = edSave;
+$('#edlat').oninput = e => { $('#edlato').value = e.target.value; };
+$('#bExport').onclick = () => {
+  if (song.kind !== 'file') return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(song.pack)], {type: 'application/json'}));
+  a.download = song.title.replace(/[^\w\- ]+/g, '').trim() + '.chanson.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  log('Paquet exporté dans tes téléchargements : tu peux l\'envoyer à ton pote.');
+};
+
+// ---------- Retouche de la partition ----------
+let fx = {t: 0, sel: 0, undo: [], drag: null};
+const fxNotes = () => song.notes;
+function fxRefresh() {
+  song.notes.sort((p, q) => p.s - q.s);
+  notes = song.notes; sung = notes.filter(n => n.m !== null);
+  const ms = sung.map(n => n.m); song.lo = Math.min(...ms) - 2; song.hi = Math.max(...ms) + 2;
+  fx.sel = Math.max(0, Math.min(fx.sel, notes.length - 1));
+}
+function fxInfo() {
+  const n = notes[fx.sel]; if (!n) return;
+  fxNote(n);
+  const lab = n.cont ? 'vocalise' : `« ${n.syl.replace('~', '')} »`;
+  log(`Note ${fx.sel + 1}/${notes.length} : ${lab}, ${n.m === null ? 'sans hauteur' : NAMES[n.m % 12] + (Math.floor(n.m / 12) - 1)}, à ${(n.s - LEAD).toFixed(2)} s, durée ${n.d.toFixed(2)} s${n.doubt ? ' (incertaine)' : ''}.`);
+}
+function fxNote(n) { $('#fxCur').textContent = n ? `${fx.sel + 1}/${notes.length} · ${n.cont ? 'vocalise' : n.syl.replace('~', '')} · ${n.m === null ? '–' : NAMES[n.m % 12] + (Math.floor(n.m / 12) - 1)}${n.doubt ? ' · incertaine' : ''}` : ''; }
+function fxPush() { fx.undo.push(JSON.stringify(song.notes)); if (fx.undo.length > 60) fx.undo.shift(); }
+function fxOp(f) {
+  if (mode !== 'fix') return log("Ouvre d'abord la retouche.");
+  const n = notes[fx.sel]; if (!n) return;
+  fxPush(); const msg = f(n); fxRefresh();
+  const sel = notes.indexOf(n); if (sel >= 0) fx.sel = sel;
+  if (notes[fx.sel]) fx.t = notes[fx.sel].s + notes[fx.sel].d / 2;
+  if (msg) log(msg); else fxInfo();
+}
+function fxOpen() {
+  if (song.kind !== 'file') return;
+  if (mode) stop();
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  mode = 'fix'; fx.undo = []; fxRefresh();
+  if (!notes[fx.sel]) fx.sel = 0;
+  fx.t = notes[fx.sel].s + notes[fx.sel].d / 2;
+  $('#stage').classList.add('edit'); $('#fxClose').disabled = false;
+  $('main').classList.add('fixing');
+  ['#bPlay', '#bCal', '#bListen'].forEach(b => $(b).disabled = true);
+  fxInfo();
+}
+function fxView(t) { // échelle de la retouche : 4 s à l'écran, note choisie au centre, hauteurs zoomées sur ce passage
+  const W = cv.clientWidth, H = cv.clientHeight, c = t === undefined ? fx.t : t;
+  const near = notes.filter(n => n.m !== null && n.s + n.d > c - 3 && n.s < c + 3).map(n => n.m);
+  let lo = near.length ? Math.min(...near) - 3 : song.lo, hi = near.length ? Math.max(...near) + 3 : song.hi;
+  if (hi - lo < 12) { const mid = (hi + lo) / 2; lo = Math.floor(mid - 6); hi = lo + 12; }
+  fx.lo = lo; fx.hi = hi;
+  return {W, H, px: W / 4, head: W / 2, y: m => H - 22 - (m - lo) / (hi - lo) * (H - 50)};
+}
+function fxDraw() {
+  let t = fx.t;
+  if (mode === 'fixplay') {
+    t = ctx.currentTime - t0; lyrics(t);
+    if (t > fx.playEnd) { stopAudio(); mode = 'fix'; $('#fxAll').textContent = 'Écouter toute la chanson au casque (voix à gauche, synthé à droite)'; fxInfo(); }
+    fx.t = t;
+  }
+  const dpr = devicePixelRatio || 1, {W, H, px, head, y} = fxView(t);
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const x = s => head + (s - t) * px;
+  g.strokeStyle = '#2c2442'; g.lineWidth = 1;
+  for (let m = fx.lo; m <= fx.hi; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) { g.beginPath(); g.moveTo(0, y(m)); g.lineTo(W, y(m)); g.stroke(); if (m % 12 === 0) { g.fillStyle = '#6f6590'; g.fillText('Do' + (m / 12 - 1), 4, y(m) - 3); } }
+  g.font = '12px system-ui'; g.textAlign = 'left';
+  notes.forEach((n, k) => {
+    if (n.m === null) return;
+    const x0 = x(n.s), x1 = x(n.s + n.d); if (x1 < 0 || x0 > W) return;
+    const sel = k === fx.sel && mode === 'fix';
+    g.fillStyle = sel ? '#ffc94a' : n.cont ? '#3e3266' : '#5b4b8a';
+    g.beginPath(); g.roundRect(x0 + 1, y(n.m) - 7, Math.max(3, x1 - x0 - 2), 14, 7); g.fill();
+    if (n.doubt || sel) { g.lineWidth = 2; g.strokeStyle = sel ? '#ffffff' : '#ff9f43'; g.stroke(); g.lineWidth = 1; }
+    if (!n.cont && n.syl) { g.fillStyle = sel ? '#ffc94a' : '#cfc6e6'; g.fillText(n.syl.replace('~', ''), x0 + 2, y(n.m) - 11); }
+  });
+  g.strokeStyle = '#f3eefc'; g.globalAlpha = .5; g.beginPath(); g.moveTo(head, 0); g.lineTo(head, H); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = '#a79cc0'; g.textAlign = 'center'; g.fillText(`${(t - LEAD).toFixed(1)} s`, head, H - 6);
+}
+function fxPick(clientX, clientY) {
+  const r = cv.getBoundingClientRect(), {px, head, y} = fxView();
+  const tt = fx.t + (clientX - r.left - head) / px, yy = clientY - r.top;
+  let best = -1, bd = 1e9;
+  notes.forEach((n, k) => {
+    if (n.m === null) return;
+    const dt = tt < n.s ? n.s - tt : tt > n.s + n.d ? tt - n.s - n.d : 0;
+    const d = dt * px + Math.abs(y(n.m) - yy) * 0.5;
+    if (d < bd) { bd = d; best = k; }
+  });
+  if (best >= 0 && bd < 60) { fx.sel = best; fxInfo(); }
+}
+$('#stage').addEventListener('pointerdown', e => {
+  if (mode !== 'fix') return;
+  e.preventDefault(); fx.drag = {x: e.clientX, y: e.clientY, t: fx.t, moved: false, id: e.pointerId};
+});
+$('#stage').addEventListener('pointermove', e => {
+  if (mode !== 'fix' || !fx.drag || fx.drag.id !== e.pointerId) return;
+  const dx = e.clientX - fx.drag.x;
+  if (Math.abs(dx) > 8) fx.drag.moved = true;
+  if (fx.drag.moved) fx.t = Math.max(0, fx.drag.t - dx / fxView().px);
+});
+const fxUp = e => {
+  if (mode !== 'fix' || !fx.drag || fx.drag.id !== e.pointerId) return;
+  if (!fx.drag.moved) fxPick(e.clientX, e.clientY);
+  fx.drag = null;
+};
+['pointerup', 'pointercancel'].forEach(ev => $('#stage').addEventListener(ev, fxUp));
+const fxGo = k => { if (mode !== 'fix') return; if (k >= 0 && k < notes.length) { fx.sel = k; fx.t = notes[k].s + notes[k].d / 2; fxInfo(); } };
+$('#fxOpen').onclick = fxOpen;
+$('#fxClose').onclick = () => stop('Retouche fermée. Pense à « Enregistrer la partition » si tu as fait des changements.');
+$('#fxPrev').onclick = () => fxGo(fx.sel - 1);
+$('#fxNext').onclick = () => fxGo(fx.sel + 1);
+$('#fxDoubt').onclick = () => {
+  if (mode !== 'fix') return;
+  const k = notes.findIndex((n, i) => i > fx.sel && n.doubt);
+  if (k < 0) return log('Plus de note incertaine après celle-ci.');
+  fxGo(k);
+};
+$('#fxUp').onclick = () => fxOp(n => { if (n.m !== null) n.m++; n.doubt = false; });
+$('#fxDown').onclick = () => fxOp(n => { if (n.m !== null) n.m--; n.doubt = false; });
+const STEP = 0.05;
+$('#fxEarly').onclick = () => fxOp(n => {
+  const k = notes.indexOf(n), p = notes[k - 1];
+  n.s = Math.max(0, n.s - STEP);
+  if (p && p.s + p.d > n.s) p.d = Math.max(0.05, n.s - p.s);
+});
+$('#fxLate').onclick = () => fxOp(n => {
+  const k = notes.indexOf(n), q = notes[k + 1];
+  n.s += STEP;
+  if (q && n.s + n.d > q.s) { const e = q.s + q.d; q.s = n.s + n.d; q.d = Math.max(0.05, e - q.s); }
+});
+$('#fxShort').onclick = () => fxOp(n => { n.d = Math.max(0.05, n.d - STEP); });
+$('#fxLong').onclick = () => fxOp(n => {
+  const k = notes.indexOf(n), q = notes[k + 1];
+  n.d += STEP;
+  if (q && n.s + n.d > q.s) { const e = q.s + q.d; q.s = n.s + n.d; q.d = Math.max(0.05, e - q.s); }
+});
+$('#fxDel').onclick = () => fxOp(n => {
+  const k = notes.indexOf(n), p = notes[k - 1], q = notes[k + 1];
+  if (!n.cont && n.syl) {
+    if (q && q.cont) { Object.assign(q, {cont: false, syl: n.syl, s: n.s, d: q.s + q.d - n.s}); notes.splice(k, 1); return; }
+    return 'Cette note porte une syllabe des paroles : utilise plutôt « Fusionner avec la suivante » ou change sa hauteur.';
+  }
+  if (p && Math.abs(p.s + p.d - n.s) < 0.05) p.d = n.s + n.d - p.s;   // la note d'avant reprend la place
+  notes.splice(k, 1);
+});
+$('#fxMerge').onclick = () => fxOp(n => {
+  const k = notes.indexOf(n), q = notes[k + 1];
+  if (!q) return 'Pas de note après celle-ci.';
+  if (!q.cont && q.syl) n.syl = n.syl.replace(/~$/, '') + (n.syl.endsWith('~') ? '' : ' ') + q.syl;
+  n.d = q.s + q.d - n.s; n.doubt = false; notes.splice(k + 1, 1);
+});
+$('#fxUndo').onclick = () => {
+  if (mode !== 'fix') return;
+  const prev = fx.undo.pop(); if (!prev) return log('Rien à annuler.');
+  song.notes = JSON.parse(prev); fxRefresh(); fxGo(Math.min(fx.sel, notes.length - 1)); log('Dernière modification annulée.');
+};
+function fxPlay(a, end) {
+  ctx.resume(); stopAudio(); fx.playEnd = end;
+  t0 = ctx.currentTime + 0.2 - a;
+  const L = ctx.createStereoPanner(), R = ctx.createStereoPanner(), gv = ctx.createGain();
+  L.pan.value = -1; R.pan.value = 1; gv.gain.value = 0.9; gv.connect(L); L.connect(outGain()); R.connect(outGain());
+  if (song.voice) startBuf(song.voice, t0 + LEAD, gv);
+  melody(notes.filter(q => q.s + q.d > a && q.s < fx.playEnd), t0, R, 0.22);
+  mode = 'fixplay';
+}
+$('#fxListen').onclick = () => {
+  if (mode !== 'fix') return log("Choisis d'abord une chanson importée.");
+  const n = notes[fx.sel]; if (n) fxPlay(Math.max(0, n.s - 1.5), n.s + n.d + 1.5);
+};
+$('#fxAll').onclick = () => {
+  if (mode === 'fixplay') { stopAudio(); mode = 'fix'; $('#fxAll').textContent = 'Écouter toute la chanson au casque (voix à gauche, synthé à droite)'; const k = notes.findIndex(n => n.s + n.d > fx.t); return fxGo(k >= 0 ? k : fx.sel); }
+  if (mode !== 'fix') return log("Choisis d'abord une chanson importée.");
+  fxPlay(0, END); $('#fxAll').textContent = "Arrêter l'écoute";
+  log('Écoute complète : la voix originale à gauche, la partition au synthé à droite. Touche « Arrêter l\'écoute » pour revenir à la retouche, sur la note en cours.');
+};
+$('#fxSave').onclick = async () => {
+  if (song.kind !== 'file') return;
+  const raw = song.notes.map(n => {
+    const o = {s: +(n.s - LEAD).toFixed(3), d: +n.d.toFixed(3), m: n.m, syl: n.syl, line: n.line};
+    for (const k of ['gold', 'rap', 'cont', 'doubt']) if (n[k]) o[k] = true;
+    return o;
+  });
+  song.pack.notes = raw; song.pack.edited = new Date().toISOString();
+  await savePack(song.pack);
+  log(`Partition enregistrée (${raw.length} notes). Elle reste dans l'app ; « Exporter le paquet » pour la récupérer en fichier.`);
+};
+
+// ---------- Onglets ----------
+function showTab(t) {
+  document.body.dataset.tab = t;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  if (t === 'fix') { if (song.kind === 'file') { if (mode !== 'fix' && mode !== 'fixplay') fxOpen(); } }
+  else if (mode === 'fix' || mode === 'fixplay') stop(t === 'play' ? '' : '');
+  if (t !== 'play' && t !== 'fix' && (mode === 'game' || mode === 'listen')) stop('Partie arrêtée.');
+  try { localStorage.setItem('cj-tab', t); } catch (e) {}
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.t));
+let startTab = 'play'; try { startTab = localStorage.getItem('cj-tab') || 'play'; } catch (e) {}
+showTab(startTab === 'fix' ? 'play' : startTab);
+restorePacks();
+// ---------- Partitions UltraStar ----------
+function parseUltraStar(txt) {
+  const head = {}, raw = [];
+  let rel = false, off = 0, line = 0, player = null, bpm = 0, gap = 0, broke = true;
+  for (const L0 of txt.split(/\r?\n/)) {
+    const L = L0.replace(/^\uFEFF/, '');
+    if (L.startsWith('#')) { const i = L.indexOf(':'); if (i > 0) head[L.slice(1, i).trim().toUpperCase()] = L.slice(i + 1).trim(); continue; }
+    if (!bpm) { bpm = parseFloat((head.BPM || '0').replace(',', '.')); gap = parseFloat((head.GAP || '0').replace(',', '.')) / 1000; rel = /^yes$/i.test(head.RELATIVE || ''); }
+    if (/^P\s*\d/i.test(L)) { if (player !== null) break; player = L; continue; } // duo : on garde la voix 1
+    if (/^E\b/.test(L)) break;
+    const m = L.match(/^([:*FRG])\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s?(.*)$/);
+    if (m) {
+      const [, ty, st, du, pi, text] = m, beat = 60 / (bpm * 4);
+      const s = gap + (off + +st) * beat, d = Math.max(0.05, +du * beat);
+      raw.push({ty, s, d, m: +pi + 60, text, line, newWord: broke || /^\s/.test(text)});
+      broke = /\s$/.test(text); continue;
+    }
+    const b = L.match(/^-\s*(-?\d+)(?:\s+(-?\d+))?/);
+    if (b) { line++; broke = true; if (rel) off += +(b[2] ?? b[1]); }
+  }
+  if (!bpm || !raw.length) throw new Error("ce .txt n'est pas une partition UltraStar lisible");
+  const notes = raw.map((n, i) => {
+    const nx = raw.slice(i + 1).find(x => !['~', ''].includes(x.text.trim())); // la vraie syllabe suivante (on saute les « ~ »)
+    const wordEnd = !nx || nx.line !== n.line || nx.newWord;
+    const t = n.text.trim(), cont = t === '~' || t === '';
+    return {s: +n.s.toFixed(3), d: +n.d.toFixed(3), m: n.ty === 'F' ? null : n.m, syl: cont ? '' : t + (wordEnd ? '' : '~'), line: n.line,
+            gold: n.ty === '*' || n.ty === 'G', rap: n.ty === 'R' || n.ty === 'G', cont};
+  });
+  // le jeu ignore l'octave : on ramène chaque phrase dans l'octave principale pour l'affichage
+  const med = v => { const a = v.slice().sort((p, q) => p - q); return a[a.length >> 1]; };
+  const pitched = notes.filter(n => n.m !== null), ctr = med(pitched.map(n => n.m));
+  [...new Set(pitched.map(n => n.line))].forEach(L => { const ph = pitched.filter(n => n.line === L), k = Math.round((ctr - med(ph.map(n => n.m))) / 12); ph.forEach(n => n.m += 12 * k); });
+  return {title: [head.TITLE, head.ARTIST].filter(Boolean).join(' – ') || 'Chanson UltraStar', notes};
+}
+function decodeText(buf) {
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(buf); } catch (e) { return new TextDecoder('windows-1252').decode(buf); }
+}
+const asDataURL = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+$('#ustar').onchange = async e => {
+  const fs = [...e.target.files], tf = fs.find(f => /\.txt$/i.test(f.name) || f.type === 'text/plain'), af = fs.find(f => f !== tf && (/^audio\//.test(f.type) || /\.(mp3|ogg|m4a|opus|wav|flac|aac)$/i.test(f.name)));
+  if (!tf || !af) return log('Il faut choisir les DEUX fichiers en même temps : la partition .txt et le fichier audio.');
+  try {
+    log('Lecture de la partition et de la chanson…');
+    const us = parseUltraStar(decodeText(await tf.arrayBuffer()));
+    const pk = {format: 'chante-juste-song', version: 'ultrastar', title: us.title, notes: us.notes, lyrics: '', inst: await asDataURL(af), voice: null};
+    await loadPack(JSON.stringify(pk));
+    log(`Chanson ajoutée : ${us.title} (${us.notes.filter(n => n.m !== null).length} notes, ${us.notes.filter(n => n.gold).length} dorées). Coche « Guide mélodie » pour entendre la mélodie à suivre.`);
+  } catch (err) { log('Import UltraStar impossible : ' + err.message); }
+  e.target.value = '';
+};
+$('#song').onchange = e => { if (mode) stop(); useSong(songs[+e.target.value]); };
+$('#pack').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  log('Chargement du paquet… (quelques secondes)');
+  try { await loadPack(await f.text()); } catch (err) { log('Paquet illisible : ' + err.message); }
+};
+requestAnimationFrame(frame);
+}
+</script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body>
+</html>
