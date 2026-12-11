@@ -75,6 +75,7 @@ details{border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:8p
       <span>Combo<b id="combo">0</b></span>
       <span>Multi<b id="mult">×1</b></span>
       <span>Jugement<b id="judge">–</b></span>
+      <span>Temps<b id="clock">0:00</b></span>
     </div>
     <div id="lyric">&nbsp;<small>&nbsp;</small></div>
     <div class="live"><span id="lnote">–</span><div class="meter"><i id="lvl"></i><u id="gatem"></u></div><span id="lconf">–</span></div>
@@ -99,6 +100,7 @@ details{border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:8p
       <select id="diff"><option value="1.5">Facile ±1,5</option><option value="1" selected>Normal ±1</option><option value="0.5">Expert ±0,5</option></select>
     </label>
     <label>Guide mélodie (entendre la voix originale doucement) <input type="checkbox" id="guide"></label>
+    <label>Sauter les longues intros (démarrer 4 s avant le chant) <input type="checkbox" id="skipIntro" checked></label>
   </section>
 
   <section data-tab="songs">
@@ -406,9 +408,11 @@ Ta voix est captée ${Math.round(med * 1000)} ms après le clic : décalage rég
 Si ton chant paraît toujours jugé en retard ou en avance, ajuste « Décalage micro » à la main.`);
 }
 
+// Longue intro (plus de 8 s avant la première note) : on démarre 4 s avant le chant.
+const introSkip = () => song && song.kind === 'file' && $('#skipIntro').checked && sung.length && sung[0].s > 8 ? sung[0].s - 4 : 0;
 function start(m, range) {
   ctx.resume();
-  stopAudio(); trace = []; mode = m; t0 = ctx.currentTime + 0.3;
+  stopAudio(); trace = []; mode = m; t0 = ctx.currentTime + 0.3 - (m === 'game' || m === 'listen' ? introSkip() : 0);
   ['#bReplay', '#bReplayW', '#bWorst'].forEach(b => $(b).disabled = true);
   if (m === 'tap') {
     t0 = ctx.currentTime + 0.8; taps = [];
@@ -447,7 +451,7 @@ function start(m, range) {
     }
     notes.forEach(n => Object.assign(n, {fr: 0, hit: 0, first: null, done: false, ok: null, ratio: null}));
     upHud('–');
-    if (song.kind === 'file') { playSong(t0, $('#guide').checked ? 0.35 : 0); log(`C'est parti ! Le chant commence dans ${Math.round(sung[0].s)} s.`); }
+    if (song.kind === 'file') { playSong(t0, $('#guide').checked ? 0.35 : 0); log(`C'est parti ! Le chant commence dans ${Math.round(sung[0].s - Math.max(0, ctx.currentTime - t0))} s.`); }
     else { backing(t0); log('C\'est parti ! 4 temps de décompte, puis chante.'); }
   }
 }
@@ -570,6 +574,7 @@ function frame() {
     st = mode === 'replay' ? ctx.currentTime - t0 : live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
     // Ce que l'oreille entend maintenant : le défilement suit le son, pas le micro (le micro a son propre retard).
     hear = live || mode === 'cal' ? ctx.currentTime - t0 - Math.min($('#lat').value / 1000, ctx.outputLatency || ctx.baseLatency || 0) : st;
+    if (live) { const c = Math.max(0, Math.floor(hear)); $('#clock').textContent = `${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}`; }
     const cur = live || mode === 'cal' ? notes.find(n => n.m !== null && st >= n.s && st < n.s + n.d) : null;
     {
       if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
