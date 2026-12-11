@@ -208,6 +208,7 @@ let song = DEMO, songs = [DEMO];
 const LEAD = 2; // secondes avant le début du morceau importé
 function useSong(sg) {
   const changed = sg !== song;
+  try { localStorage.setItem('cj-song', sg.title); } catch (e) {}
   song = sg; notes = sg.notes; END = sg.end; sung = notes.filter(n => n.m !== null);
   $('#song').value = String(songs.indexOf(sg));
   $('#editor').hidden = sg.kind !== 'file';
@@ -216,7 +217,7 @@ function useSong(sg) {
   if (sg.kind === 'file' && changed) { $('#lyr').value = sg.pack.lyrics || ''; ed = null; }
   log(`Chanson : ${sg.title}${sg.kind === 'file' ? ` (${sung.length} notes)` : ''}. ${an ? 'Appuie sur Jouer.' : 'Autorise le micro pour commencer.'}`);
 }
-async function loadPack(text, save = true) {
+async function loadPack(text, save = true, select = true) {
   const pk = JSON.parse(text);
   if (pk.format !== 'chante-juste-song') throw new Error("ce n'est pas un paquet chanson");
   const dec = async uri => { const b = await (await fetch(uri)).arrayBuffer(); return new OfflineAudioContext(2, 44100, 44100).decodeAudioData(b); };
@@ -226,7 +227,7 @@ async function loadPack(text, save = true) {
   songs = songs.filter(x => x.title !== sg.title); songs.push(sg);
   $('#song').innerHTML = songs.map((x, i) => `<option value="${i}"></option>`).join('');
   [...$('#song').options].forEach((o, i) => { o.textContent = songs[i].title; });
-  useSong(sg);
+  if (select) useSong(sg); else $('#song').value = String(songs.indexOf(song));
   if (save) savePack(pk);
 }
 function applyNotes(sg, raw) {
@@ -245,7 +246,10 @@ async function restorePacks() {
   try {
     const db = await idb();
     const all = await new Promise((res, rej) => { const r = db.transaction('packs').objectStore('packs').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    for (const x of all) await loadPack(x.text, false);
+    // au démarrage : on charge tout sans changer de chanson, puis on revient à la dernière jouée
+    for (const x of all) await loadPack(x.text, false, false);
+    const last = songs.find(x => x.title === localStorage.getItem('cj-song'));
+    if (last && song === DEMO) useSong(last);
   } catch (e) {}
 }
 // Démarre un son à l'instant « when » ; s'il est déjà passé, on démarre tout de suite, au bon endroit du son
