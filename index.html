@@ -315,7 +315,16 @@ function melody(list, base, dest, v, type) {
     o.frequency.setValueAtTime(mf(first.m), start);
     for (const n of gr) { const tn = base + n.s; if (tn > start) o.frequency.setTargetAtTime(mf(n.m), tn, 0.012); }
     gn.gain.setValueAtTime(0, start); gn.gain.linearRampToValueAtTime(v, start + 0.025);
-    gn.gain.setValueAtTime(v, Math.max(start + 0.03, end - 0.06)); gn.gain.linearRampToValueAtTime(0, end);
+    // chaque nouvelle syllabe est articulée par un petit creux de volume (sans couper l'oscillateur, donc
+    // sans clic) ; les vocalises (suite d'une même syllabe) restent liées
+    let last = start + 0.025;
+    for (const n of gr) {
+      const tn = base + n.s;
+      if (n === gr[0] || n.cont || tn - 0.03 <= last) continue;
+      gn.gain.setValueAtTime(v, tn - 0.03); gn.gain.linearRampToValueAtTime(v * 0.25, tn);
+      gn.gain.linearRampToValueAtTime(v, tn + 0.03); last = tn + 0.03;
+    }
+    gn.gain.setValueAtTime(v, Math.max(last + 0.005, end - 0.06)); gn.gain.linearRampToValueAtTime(0, end);
     o.connect(gn); gn.connect(dest || outGain()); o.start(start); o.stop(end + 0.02); nodes.push(o);
   }
 }
