@@ -583,7 +583,7 @@ function frame() {
     st = mode === 'replay' ? ctx.currentTime - t0 : live || mode === 'cal' ? ctx.currentTime - t0 - $('#lat').value / 1000 : ctx.currentTime;
     // Ce que l'oreille entend maintenant : le défilement suit le son, pas le micro (le micro a son propre retard).
     hear = live || mode === 'cal' ? ctx.currentTime - t0 - Math.min($('#lat').value / 1000, ctx.outputLatency || ctx.baseLatency || 0) : st;
-    if (live) { const c = Math.max(0, Math.floor(hear)); $('#clock').textContent = `${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}`; }
+    if (live) { const c = Math.max(0, Math.floor(hear - LEAD)); $('#clock').textContent = `${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}`; }
     const cur = live || mode === 'cal' ? notes.find(n => n.m !== null && st >= n.s && st < n.s + n.d) : null;
     {
       if (voiced) { const ref = cur ? cur.m : live ? (notes.find(n => n.m !== null && n.s > st) || {m: 62}).m : 62; voice = ref + fold(toMidi(r.f), ref); }
